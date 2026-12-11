@@ -9,12 +9,15 @@ import { GameOverlays } from './components/GameOverlays';
 import { SoundEngine } from './game/audio';
 import { AmberAscent3DEngine } from './game/engine3d';
 import {
+  getTodayDateKey,
   loadProfile,
   purchaseUpgrade,
+  selectHeroClass,
   unlockOrSelectRealm,
 } from './game/storage';
 import {
   GameMode,
+  HeroClassId,
   HudSnapshot,
   ProfileState,
   RealmId,
@@ -28,6 +31,9 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     phase: 'title',
     mode: 'campaign',
     trial: 'standard',
+    heroClass: profile.selectedClass ?? 'vanguard',
+    startZone: 1,
+    dailySeedLabel: getTodayDateKey(),
     realmId: profile.selectedRealm,
     cameraPreset: 'auto',
     hearts: 3 + (profile.upgrades.vitality ?? 0),
@@ -46,6 +52,12 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     fury: Math.min(100, (profile.upgrades.crucible ?? 0) * 20),
     flowScore: 36,
     flowBand: 'Calm',
+    styleRank: 'D',
+    stylePoints: 0,
+    styleMultiplier: 1.0,
+    parriesLanded: 0,
+    clutchActive: false,
+    popups: [],
     activeSynergy: null,
     jumpsRemaining: 2,
     maxJumps: 2,
@@ -88,6 +100,8 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     newlyCompletedContracts: [],
     causeOfDefeat: '',
     banner: null,
+    runGrade: null,
+    isNewBestScore: false,
   };
 }
 
@@ -151,10 +165,24 @@ export default function App() {
     setMusicEnabled(soundRef.current.toggleMusic());
   }, []);
 
-  const handleStartRun = useCallback((mode: GameMode, trial: TrialId = 'standard') => {
-    soundRef.current?.unlock();
-    engineRef.current?.startNewRun(mode, trial);
-  }, []);
+  const handleStartRun = useCallback(
+    (mode: GameMode, trial: TrialId = 'standard', startZone = 1, heroClass?: HeroClassId) => {
+      soundRef.current?.unlock();
+      engineRef.current?.startNewRun(mode, trial, startZone, heroClass ?? profile.selectedClass);
+    },
+    [profile.selectedClass]
+  );
+
+  const handleSelectHeroClass = useCallback(
+    (heroClass: HeroClassId) => {
+      const updated = selectHeroClass(profile, heroClass);
+      setProfile(updated);
+      engineRef.current?.setProfile(updated);
+      soundRef.current?.unlock();
+      soundRef.current?.playUiClick();
+    },
+    [profile]
+  );
 
   const handleContinueEndless = useCallback(() => {
     soundRef.current?.unlock();
@@ -167,8 +195,8 @@ export default function App() {
 
   const handleRestart = useCallback(() => {
     soundRef.current?.unlock();
-    engineRef.current?.startNewRun(hud.mode, hud.trial);
-  }, [hud.mode, hud.trial]);
+    engineRef.current?.startNewRun(hud.mode, hud.trial, hud.startZone, hud.heroClass);
+  }, [hud.mode, hud.trial, hud.startZone, hud.heroClass]);
 
   const handleReturnToTitle = useCallback(() => {
     engineRef.current?.returnToTitle();
@@ -298,6 +326,7 @@ export default function App() {
         muted={muted}
         musicEnabled={musicEnabled}
         onStartRun={handleStartRun}
+        onSelectHeroClass={handleSelectHeroClass}
         onContinueEndless={handleContinueEndless}
         onResume={handleTogglePause}
         onRestart={handleRestart}

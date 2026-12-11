@@ -77,11 +77,35 @@ body,
   animation: toastSlide 2.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes popupFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.76);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1.06);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(-50%, -26px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.94);
+  }
+}
+
+.animate-popup-float {
+  animation: popupFloat 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-modal-enter,
-  .animate-toast-slide {
+  .animate-toast-slide,
+  .animate-popup-float {
     animation: none;
     opacity: 1;
-    transform: none;
+    transform: translate(-50%, -12px);
   }
 }

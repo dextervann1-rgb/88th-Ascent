@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Award,
+  Calendar,
   Camera,
   Check,
   Compass,
@@ -19,9 +20,9 @@ import {
   Shield,
   Skull,
   Sparkles,
+  Swords,
   Volume2,
   VolumeX,
-  Wind,
   X,
 } from 'lucide-react';
 import {
@@ -30,6 +31,8 @@ import {
   CameraPreset,
   CONTRACTS,
   GameMode,
+  HERO_CLASSES,
+  HeroClassId,
   HudSnapshot,
   META_UPGRADES,
   ProfileState,
@@ -37,11 +40,13 @@ import {
   RELICS,
   RealmId,
   RelicId,
+  RunGradeSummary,
+  StyleRank,
   TrialId,
   TRIALS,
   UpgradeId,
 } from '../game/types';
-import { getUpgradeCost } from '../game/storage';
+import { getTodayDateKey, getUpgradeCost } from '../game/storage';
 import { TitleLockup } from './TitleLockup';
 
 interface GameOverlaysProps {
@@ -49,7 +54,8 @@ interface GameOverlaysProps {
   profile: ProfileState;
   muted: boolean;
   musicEnabled: boolean;
-  onStartRun: (mode: GameMode, trial: TrialId) => void;
+  onStartRun: (mode: GameMode, trial: TrialId, startZone?: number, heroClass?: HeroClassId) => void;
+  onSelectHeroClass: (heroClass: HeroClassId) => void;
   onContinueEndless: () => void;
   onResume: () => void;
   onRestart: () => void;
@@ -76,22 +82,22 @@ const CAMERA_NAMES: Record<CameraPreset, string> = {
 
 const FEATURE_HIGHLIGHTS = [
   {
-    icon: Compass,
-    accent: '#38BDF8',
-    title: 'Intelligent Auto-View 3D Camera',
-    body: 'Automatically rotates, tilts, and zooms to the best tactical viewing angle—framing upcoming ledges, Wall-Kick vistas, Magma warnings, and dual-focus Boss battles seamlessly.',
-  },
-  {
-    icon: Wind,
+    icon: Swords,
     accent: '#FF6B1A',
-    title: 'Sculpted 3D Arcade Joystick & Solar-Snap',
-    body: 'Tactile chrome-shaft arcade joystick with octagonal gate detents, non-linear precision steering, double-tap Solar Dash with 3D lock-on homing, and a 3D ground landing ring.',
+    title: '3 Sovereign Classes & Solar Parry Counter',
+    body: 'Choose Solar Vanguard, Zephyr Strider, or Chrono Arcanist—then Solar Dash or Meteor Slam through enemy fire to deflect golden homing counter-bolts right back at bosses.',
   },
   {
     icon: Sparkles,
     accent: '#FDE047',
-    title: 'SpireDirector AI, Graze & Air Chains',
-    body: 'Real-time Flow Score (0–100) paces smart magma rubber-banding and Kinetic Synergies, while close-call Solar Grazes and Air Chains refund Dash cooldown and escalate Fury.',
+    title: 'Live Style Rank (D → 88X) & Mastery Grades',
+    body: 'Chain Ember jump-arcs, Solar Grazes, Parries, and Kinetic Synergies to climb from D to 88X (2.5x live score), earning Speed, Style, Flow, and Execution post-run grades.',
+  },
+  {
+    icon: Compass,
+    accent: '#38BDF8',
+    title: 'Intelligent Auto-View 3D Camera & Joystick',
+    body: 'Auto-View frames upcoming routes, Wall-Kicks, and Boss duels automatically alongside the sculpted chrome-shaft arcade joystick, 3D landing ring, and Solar-Snap lock-on.',
   },
   {
     icon: Skull,
@@ -100,18 +106,101 @@ const FEATURE_HIGHLIGHTS = [
     body: 'Spire Wardens aim along your predicted trajectory and shift into adaptive counter-stances against your most-used ability—culminating in a 3-phase Final Boss on Floor 88.',
   },
   {
-    icon: Layers,
+    icon: Calendar,
     accent: '#A855F7',
-    title: '8 Eleven-Floor Campaign Zones (F1–F88)',
-    body: 'Climb 88 floors across 8 distinct zones with live physics mutators: Thermal Updrafts, Curved Polarity waves, Eclipse Shroud, and Low-Gravity Core.',
+    title: 'Daily Spire Seed & Unlocked Zone Waystones',
+    body: 'Compete on today’s deterministic Daily Spire seed (+25% Embers), or warp directly to any unlocked 11-floor Campaign Zone Waystone with a starter Relic draft.',
   },
   {
     icon: Globe,
     accent: '#10B981',
-    title: '5 Switchable 3D Realms, Relics & Trials',
+    title: '5 Switchable 3D Realms, Relics & Forge',
     body: 'Switch worlds live across 5 PBR realms, draft 10 mythic relics, challenge Standard, Solar Blitz (1.35x), or Iron Sovereign (1.75x) Trials, and forge permanent upgrades.',
   },
 ];
+
+const GRADE_COLORS: Record<StyleRank, string> = {
+  D: '#A1A1AA',
+  C: '#94A3B8',
+  B: '#34D399',
+  A: '#38BDF8',
+  S: '#FF6B1A',
+  SS: '#FB7185',
+  '88X': '#FDE047',
+};
+
+function RunGradeCard({
+  grade,
+  isNewBest,
+  mode,
+}: {
+  grade: RunGradeSummary;
+  isNewBest: boolean;
+  mode: GameMode;
+}) {
+  const accent = GRADE_COLORS[grade.overall];
+  return (
+    <div
+      className="mt-4 rounded-xl border bg-[#150e0b] p-3.5"
+      style={{ borderColor: `${accent}55` }}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border font-display text-xl font-extrabold"
+            style={{
+              borderColor: `${accent}70`,
+              backgroundColor: '#0c0705',
+              color: accent,
+            }}
+          >
+            {grade.overall}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-display text-xs sm:text-sm font-bold text-[#FAF5EE]">
+                Ascension Mastery Grade
+              </span>
+              {isNewBest && (
+                <span className="font-mono-num text-[10px] font-bold text-[#FDE047]">
+                  {mode === 'daily' ? 'NEW DAILY BEST' : 'NEW RECORD'}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-[#FAF5EE]/65 truncate">{grade.headline}</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 grid grid-cols-4 gap-2 border-t border-white/10 pt-2.5 text-center">
+        {[
+          { label: 'Speed', val: grade.speedGrade },
+          { label: 'Style', val: grade.styleGrade },
+          { label: 'Flow', val: grade.flowGrade },
+          { label: 'Combat', val: grade.executionGrade },
+        ].map((item) => (
+          <div key={item.label}>
+            <div className="text-[10px] text-[#FAF5EE]/50">{item.label}</div>
+            <div
+              className="mt-0.5 font-display text-sm font-bold"
+              style={{ color: GRADE_COLORS[item.val] }}
+            >
+              {item.val}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-2 flex items-center justify-center gap-3 text-[10px] font-mono-num text-[#FAF5EE]/60">
+        <span>Peak Style {grade.peakStyleRank}</span>
+        <span>·</span>
+        <span>Parries {grade.parriesLanded}</span>
+        <span>·</span>
+        <span>Grazes {grade.grazeCount}</span>
+      </div>
+    </div>
+  );
+}
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -149,6 +238,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
   muted,
   musicEnabled,
   onStartRun,
+  onSelectHeroClass,
   onContinueEndless,
   onResume,
   onRestart,
@@ -164,7 +254,14 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
 }) => {
   const [selectedMode, setSelectedMode] = useState<GameMode>('campaign');
   const [selectedTrial, setSelectedTrial] = useState<TrialId>('standard');
+  const [selectedZone, setSelectedZone] = useState<number>(1);
   const [drawer, setDrawer] = useState<TitleDrawer>('none');
+
+  const todayKey = getTodayDateKey();
+  const todayDailyBest = profile.dailyBestDate === todayKey ? profile.dailyBestScore : 0;
+  const activeClassDef =
+    HERO_CLASSES.find((c) => c.id === profile.selectedClass) ?? HERO_CLASSES[0];
+  const unlockedZones = CAMPAIGN_ZONES.filter((z) => profile.highestFloor >= z.floorStart);
 
   // Close drawer on Escape
   useEffect(() => {
@@ -283,7 +380,12 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                         type="button"
                         onClick={() => {
                           setDrawer('none');
-                          onStartRun(selectedMode, selectedTrial);
+                          onStartRun(
+                            selectedMode,
+                            selectedTrial,
+                            selectedMode === 'campaign' ? selectedZone : 1,
+                            profile.selectedClass
+                          );
                         }}
                         className="h-9 rounded-lg bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-4 text-xs font-bold text-white hover:brightness-110 cursor-pointer"
                       >
@@ -430,77 +532,196 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               <span className="text-white/25">·</span>
               <span>Highest Floor {profile.highestFloor}</span>
               <span className="text-white/25">·</span>
+              <span>
+                Peak Style{' '}
+                <strong style={{ color: GRADE_COLORS[profile.bestStyleRank ?? 'D'] }}>
+                  {profile.bestStyleRank ?? 'D'}
+                </strong>
+              </span>
+              <span className="text-white/25">·</span>
               <span>Crowns {profile.victories}</span>
             </div>
 
-            {/* Mode Selector */}
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/12 bg-[#0d0806]/92 p-1.5">
+            {/* 3-Way Mode Selector: Campaign / Daily Spire / Endless */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 p-1.5">
               <button
                 type="button"
                 onClick={() => setSelectedMode('campaign')}
-                className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'campaign'
                     ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
                     : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
                 }`}
               >
-                <Crown className="h-4 w-4" />
+                <Crown className="h-3.5 w-3.5" />
                 <span>Campaign</span>
               </button>
               <button
                 type="button"
+                onClick={() => setSelectedMode('daily')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  selectedMode === 'daily'
+                    ? 'bg-[#0c2130] text-[#7DD3FC] border border-[#38BDF8]/55'
+                    : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Daily Spire</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSelectedMode('endless')}
-                className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'endless'
                     ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
                     : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
                 }`}
               >
-                <InfinityIcon className="h-4 w-4" />
-                <span>Endless Spire</span>
+                <InfinityIcon className="h-3.5 w-3.5" />
+                <span>Endless</span>
               </button>
             </div>
 
-            {/* Strategic Ascent Trial Selector */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
-              {TRIALS.map((trialDef) => {
-                const active = selectedTrial === trialDef.id;
-                return (
-                  <button
-                    key={trialDef.id}
-                    type="button"
-                    onClick={() => setSelectedTrial(trialDef.id)}
-                    title={trialDef.tagline}
-                    className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#21130b] border border-white/25 text-[#FAF5EE]'
-                        : 'text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
-                    }`}
-                  >
-                    <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">
-                      {trialDef.name.replace(' Ascent', '')}
-                    </span>
-                    <span
-                      className="font-mono-num text-[10px]"
-                      style={{ color: active ? trialDef.accentHex : 'rgba(250,245,238,0.45)' }}
+            {/* Sovereign Hero Class Selector */}
+            <div className="rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {HERO_CLASSES.map((cls) => {
+                  const active = profile.selectedClass === cls.id;
+                  return (
+                    <button
+                      key={cls.id}
+                      type="button"
+                      onClick={() => onSelectHeroClass(cls.id)}
+                      className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#21140d] border text-[#FAF5EE]'
+                          : 'border border-transparent text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
+                      }`}
+                      style={{
+                        borderColor: active ? `${cls.accentHex}88` : undefined,
+                      }}
                     >
-                      {trialDef.rewardLabel}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        className="text-[11px] sm:text-xs font-bold whitespace-nowrap"
+                        style={{ color: active ? cls.accentHex : undefined }}
+                      >
+                        {cls.shortName}
+                      </span>
+                      <span className="text-[10px] text-[#FAF5EE]/50 whitespace-nowrap">
+                        {cls.role}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-1.5 px-1.5 text-[11px] text-[#FAF5EE]/70 truncate">
+                <span className="font-semibold" style={{ color: activeClassDef.accentHex }}>
+                  {activeClassDef.name}:
+                </span>{' '}
+                {activeClassDef.perkSummary}
+              </div>
             </div>
+
+            {/* Daily Seed Summary OR Strategic Trial + Waystone Selector */}
+            {selectedMode === 'daily' ? (
+              <div className="flex items-center justify-between rounded-xl border border-[#38BDF8]/35 bg-[#0a1824]/92 px-3.5 py-2.5 text-xs">
+                <div>
+                  <div className="font-semibold text-[#BAE6FD]">
+                    Daily Seed · {todayKey}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#FAF5EE]/65">
+                    Identical spire layout for all climbers · Solar Blitz · +25% Embers
+                  </div>
+                </div>
+                <div className="text-right shrink-0 pl-2">
+                  <div className="text-[10px] text-[#FAF5EE]/50">Today&apos;s Best</div>
+                  <div className="font-mono-num text-sm font-bold text-[#FDE047]">
+                    {todayDailyBest.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
+                  {TRIALS.map((trialDef) => {
+                    const active = selectedTrial === trialDef.id;
+                    return (
+                      <button
+                        key={trialDef.id}
+                        type="button"
+                        onClick={() => setSelectedTrial(trialDef.id)}
+                        title={trialDef.tagline}
+                        className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#21130b] border border-white/25 text-[#FAF5EE]'
+                            : 'text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
+                        }`}
+                      >
+                        <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">
+                          {trialDef.name.replace(' Ascent', '')}
+                        </span>
+                        <span
+                          className="font-mono-num text-[10px]"
+                          style={{ color: active ? trialDef.accentHex : 'rgba(250,245,238,0.45)' }}
+                        >
+                          {trialDef.rewardLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Unlocked Zone Waystone Fast-Warp (Campaign only, once Zone 2+ unlocked) */}
+                {selectedMode === 'campaign' && unlockedZones.length > 1 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-[#0d0806]/90 px-2 py-1.5">
+                    <span className="text-[10px] font-semibold text-[#FAF5EE]/55 shrink-0 px-1">
+                      Waystone
+                    </span>
+                    {unlockedZones.map((z) => {
+                      const active = selectedZone === z.zone;
+                      return (
+                        <button
+                          key={z.zone}
+                          type="button"
+                          onClick={() => setSelectedZone(z.zone)}
+                          className={`rounded-lg px-2 py-1 font-mono-num text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#29170b] text-[#FDE047] border border-[#FBBF24]/50'
+                              : 'text-[#FAF5EE]/65 hover:text-white border border-transparent'
+                          }`}
+                        >
+                          {z.zone === 1 ? 'F1 Full' : `Z${z.zone} · F${z.floorStart}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Primary CTA */}
             <div className="flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={() => onStartRun(selectedMode, selectedTrial)}
-                className="flex h-13 w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-6 text-base font-bold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] cursor-pointer"
+                onClick={() =>
+                  onStartRun(
+                    selectedMode,
+                    selectedTrial,
+                    selectedMode === 'campaign' ? selectedZone : 1,
+                    profile.selectedClass
+                  )
+                }
+                className="flex h-12 sm:h-13 w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-6 text-base font-bold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] cursor-pointer"
               >
                 <Play className="h-5 w-5 fill-current" />
                 <span>
-                  {selectedMode === 'campaign' ? 'Start Campaign Climb' : 'Enter Endless Spire'}
+                  {selectedMode === 'daily'
+                    ? 'Launch Daily Spire'
+                    : selectedMode === 'endless'
+                      ? 'Enter Endless Spire'
+                      : selectedZone > 1
+                        ? `Warp to Zone ${selectedZone} Climb`
+                        : 'Start Campaign Climb'}
                 </span>
               </button>
 
@@ -1124,6 +1345,14 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             </div>
           </div>
 
+          {hud.runGrade && (
+            <RunGradeCard
+              grade={hud.runGrade}
+              isNewBest={hud.isNewBestScore}
+              mode={hud.mode}
+            />
+          )}
+
           <div className="mt-4 rounded-xl border border-[#FDE047]/25 bg-[#1b1209] px-4 py-3 text-xs sm:text-sm">
             <div className="flex items-center justify-between">
               <span className="text-[#FAF5EE]/80">Banked to Royal Treasury</span>
@@ -1228,6 +1457,14 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               </div>
             </div>
           </div>
+
+          {hud.runGrade && (
+            <RunGradeCard
+              grade={hud.runGrade}
+              isNewBest={hud.isNewBestScore}
+              mode={hud.mode}
+            />
+          )}
 
           <div className="mt-4 rounded-xl border border-white/12 bg-[#160f0c] px-4 py-3 text-xs sm:text-sm">
             <div className="flex items-center justify-between">

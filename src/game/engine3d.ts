@@ -23,19 +23,24 @@ import {
 } from './assets3d';
 import { SoundEngine } from './audio';
 import { BOSS_STANCES, SpireDirector } from './director';
-import { commitRunToProfile } from './storage';
+import { commitRunToProfile, getTodayDateKey } from './storage';
 import {
   AbilityTrackKey,
   ActiveWardenInfo,
   BlessingKind,
   BossStanceId,
+  CAMPAIGN_ZONES,
   CameraPreset,
   ContractDef,
   DistrictBanner,
+  FloatingPopup,
   FLOOR_STEP_UNITS,
   GameMode,
   GamePhase,
   getZoneForFloor,
+  HERO_CLASSES,
+  HeroClassDef,
+  HeroClassId,
   HudSnapshot,
   PlatformKind,
   ProfileState,
@@ -46,6 +51,9 @@ import {
   RELICS,
   RelicDef,
   RelicId,
+  RunGradeSummary,
+  STYLE_RANK_ORDER,
+  StyleRank,
   TARGET_FLOOR,
   TowerEventKind,
   TrialId,
@@ -141,7 +149,12 @@ interface ProjectileEntity {
   vy: number;
   life: number;
   grazed?: boolean;
+  isDeflected?: boolean;
   mesh: THREE.Mesh;
+}
+
+interface ActiveFloatingPopup extends FloatingPopup {
+  ttl: number;
 }
 
 interface PooledParticle {
@@ -172,6 +185,26 @@ interface ShockwaveRing {
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
 const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+function hashDateSeed(dateKey: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    h ^= dateKey.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 888888;
+}
+
+function createMulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -235,6 +268,11 @@ export class AmberAscent3DEngine {
   private phase: GamePhase = 'title';
   private mode: GameMode = 'campaign';
   private trial: TrialId = 'standard';
+  private heroClass: HeroClassId = 'vanguard';
+  private startZone = 1;
+  private startFloor = 1;
+  private dailySeedLabel = getTodayDateKey();
+  private levelRng: (() => number) | null = null;
   private cameraPreset: CameraPreset = 'auto';
   private time = 0;
   private elapsedSeconds = 0;
@@ -314,6 +352,7 @@ export class AmberAscent3DEngine {
   private slamsLanded = 0;
   private airChain = 0;
   private grazeCount = 0;
+  private parriesLanded = 0;
   private lockedEnemyId: number | null = null;
   private eightyEighthClaimed = false;
   private dashBoostMult = 1.0;
@@ -328,6 +367,11 @@ export class AmberAscent3DEngine {
   private causeOfDefeat = '';
   private runBankedEmbers = 0;
   private newlyCompletedContracts: ContractDef[] = [];
+  private runGrade: RunGradeSummary | null = null;
+  private isNewBestScore = false;
+  private lastAnnouncedStyleRank: StyleRank = 'D';
+  private activePopups: ActiveFloatingPopup[] = [];
+  private popupCounter = 1;
 
   // Dynamic tower events
   private activeEvent: TowerEventKind = 'none';
@@ -376,6 +420,7 @@ export class AmberAscent3DEngine {
     this.container = container;
     this.sound = sound;
     this.profile = initialProfile;
+    this.heroClass = initialProfile.selectedClass ?? 'vanguard';
     this.onHudChange = onHudChange;
     this.onProfileChange = onProfileChange;
     this.realm = REALMS.find((r) => r.id === initialProfile.selectedRealm) ?? REALMS[0];
@@ -645,8 +690,63 @@ export class AmberAscent3DEngine {
 
   public setProfile(profile: ProfileState): void {
     this.profile = profile;
+    if (profile.selectedClass && profile.selectedClass !== this.heroClass && this.phase === 'title') {
+      this.heroClass = profile.selectedClass;
+      this.emitHud(true);
+    }
     if (profile.selectedRealm !== this.realm.id) {
       this.applyRealm(profile.selectedRealm);
+    }
+  }
+
+  private getHeroClassDef(): HeroClassDef {
+    return HERO_CLASSES.find((c) => c.id === this.heroClass) ?? HERO_CLASSES[0];
+  }
+
+  private genRand(): number {
+    return this.levelRng ? this.levelRng() : Math.random();
+  }
+
+  private genRange(min: number, max: number): number {
+    return min + this.genRand() * (max - min);
+  }
+
+  private spawnPopup(
+    worldX: number,
+    worldY: number,
+    text: string,
+    accentHex: string,
+    subtext?: string,
+    scale = 1
+  ): void {
+    if (this.phase !== 'playing') return;
+    _projVec.set(worldX, worldY, 0.25).project(this.camera);
+    const xPct = clamp((_projVec.x * 0.5 + 0.5) * 100, 14, 86);
+    const yPct = clamp((-_projVec.y * 0.5 + 0.5) * 100, 18, 76);
+    this.activePopups.push({
+      id: this.popupCounter++,
+      text,
+      subtext,
+      xPct: Number(xPct.toFixed(1)),
+      yPct: Number(yPct.toFixed(1)),
+      accentHex,
+      scale,
+      ttl: 0.92,
+    });
+    if (this.activePopups.length > 6) {
+      this.activePopups.shift();
+    }
+  }
+
+  private rewardStyle(points: number, worldX = this.px, worldY = this.py + 1.4): void {
+    const prevIdx = STYLE_RANK_ORDER.indexOf(this.lastAnnouncedStyleRank);
+    const rank = this.director.addStylePoints(points);
+    const nextIdx = STYLE_RANK_ORDER.indexOf(rank);
+    if (nextIdx > prevIdx && nextIdx >= 3) {
+      this.lastAnnouncedStyleRank = rank;
+      const rankColor = rank === '88X' ? '#FDE047' : rank === 'SS' ? '#FB7185' : rank === 'S' ? '#FF6B1A' : '#38BDF8';
+      this.spawnPopup(worldX, worldY + 0.4, `RANK ${rank}!`, rankColor, `${this.director.getStyleMultiplier().toFixed(2)}x SCORE`, 1.15);
+      this.sound.playComboMilestone(10);
     }
   }
 
@@ -726,18 +826,56 @@ export class AmberAscent3DEngine {
     this.emitHud(true);
   }
 
-  public startNewRun(mode: GameMode = this.mode, trial: TrialId = this.trial): void {
+  public startNewRun(
+    mode: GameMode = this.mode,
+    trial: TrialId = this.trial,
+    startZone = 1,
+    heroClass?: HeroClassId
+  ): void {
     this.sound.unlock();
     this.sound.playUiClick();
     this.mode = mode;
-    this.trial = trial;
+    this.trial = mode === 'daily' ? 'solar_blitz' : trial;
+    this.heroClass = heroClass ?? this.profile.selectedClass ?? 'vanguard';
+
+    // Validate unlocked Zone Waystone for Campaign mode
+    if (mode === 'campaign' && startZone > 1) {
+      const zDef = CAMPAIGN_ZONES.find((z) => z.zone === startZone);
+      if (zDef && this.profile.highestFloor >= zDef.floorStart) {
+        this.startZone = zDef.zone;
+        this.startFloor = zDef.floorStart;
+      } else {
+        this.startZone = 1;
+        this.startFloor = 1;
+      }
+    } else {
+      this.startZone = 1;
+      this.startFloor = 1;
+    }
+
+    this.dailySeedLabel = getTodayDateKey();
+    this.levelRng = mode === 'daily' ? createMulberry32(hashDateSeed(this.dailySeedLabel)) : null;
+
     this.resetWorld();
     this.phase = 'playing';
     this.clearInputs();
-    if (trial !== 'standard') {
-      const tDef = TRIALS.find((t) => t.id === trial);
+
+    const cDef = this.getHeroClassDef();
+    if (mode === 'daily') {
+      this.showBanner(
+        `Daily Spire · ${this.dailySeedLabel}`,
+        `Seeded Blitz Ascent · +25% Embers · ${cDef.name}`,
+        '#38BDF8'
+      );
+    } else if (this.startZone > 1) {
+      const zDef = CAMPAIGN_ZONES.find((z) => z.zone === this.startZone);
+      if (zDef) {
+        this.openRelicDraft(`WAYSTONE Z${zDef.zone} · ${zDef.name.toUpperCase()}`);
+      }
+    } else if (this.trial !== 'standard') {
+      const tDef = TRIALS.find((t) => t.id === this.trial);
       if (tDef) {
-        this.showBanner(`${tDef.name} Active`, `${tDef.rewardLabel} · ${tDef.tagline}`, tDef.accentHex);
+        this.showBanner(`${tDef.name} Active`, `${tDef.rewardLabel} · ${cDef.name}`, tDef.accentHex);
       }
     }
     this.emitHud(true);
@@ -809,9 +947,10 @@ export class AmberAscent3DEngine {
     this.slamActive = false;
     this.director.recordAbilityUse('dash', this.time);
 
+    const classDef = this.getHeroClassDef();
     const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
     const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
-    const maxCd = 2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic;
+    const maxCd = 2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic * classDef.dashCooldownMult;
 
     this.dashCooldown = maxCd;
     this.dashTimer = 0.17 + thrusterLvl * 0.015;
@@ -1041,9 +1180,10 @@ export class AmberAscent3DEngine {
     if (this.chronoCooldown > 0 || this.chronoTimer > 0) return;
 
     this.sound.unlock();
+    const classDef = this.getHeroClassDef();
     const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
     this.chronoTimer = 2.6;
-    this.chronoCooldown = 10.0 * chronoRelic;
+    this.chronoCooldown = 10.0 * chronoRelic * classDef.chronoCooldownMult;
     this.sound.playChronoStart();
     this.spawnShockwave(this.px, this.py + 0.6, 0x38bdf8, 5.4);
     this.burstParticles(this.px, this.py + 0.6, 20, 0x38bdf8, 3, 10);
@@ -1223,7 +1363,7 @@ export class AmberAscent3DEngine {
       (this.phase === 'victory' || this.phase === 'defeat')
     ) {
       if (!e.repeat) {
-        this.startNewRun(this.mode);
+        this.startNewRun(this.mode, this.trial, this.startZone, this.heroClass);
       }
       return;
     }
@@ -1293,9 +1433,12 @@ export class AmberAscent3DEngine {
       sw.mesh.visible = false;
     }
 
+    const classDef = this.getHeroClassDef();
+    const baseStartY = (this.startFloor - 1) * FLOOR_STEP_UNITS;
+
     this.nextId = 1;
     this.px = 0;
-    this.py = 0.2;
+    this.py = baseStartY + 0.25;
     this.vx = 0;
     this.vy = 0;
     this.facing = 1;
@@ -1317,19 +1460,26 @@ export class AmberAscent3DEngine {
     this.chronoTimer = 0;
     this.chronoCooldown = 0;
     const trialFuryBonus = this.trial === 'solar_blitz' ? 40 : 0;
-    this.fury = Math.min(100, (this.profile.upgrades.crucible ?? 0) * 20 + trialFuryBonus);
+    this.fury = Math.min(
+      100,
+      (this.profile.upgrades.crucible ?? 0) * 20 + trialFuryBonus + classDef.startingFury
+    );
     this.aegisAutoTimer = 0;
 
     this.director.reset();
-    this.cameraY = 4.2;
+    this.cameraY = baseStartY + 4.2;
     this.cameraX = 0;
-    this.climbed = 0;
-    this.floor = 1;
-    this.currentZoneIndex = 1;
+    this.climbed = baseStartY;
+    this.floor = this.startFloor;
+    this.currentZoneIndex = getZoneForFloor(this.startFloor).zone;
     this.finalBossSpawned = false;
     this.threatLevel = this.trial === 'standard' ? 1 : 2;
     const baseHearts = this.trial === 'iron_sovereign' ? 2 : 3;
-    this.maxHearts = baseHearts + (this.profile.upgrades.vitality ?? 0);
+    this.maxHearts =
+      baseHearts +
+      (this.profile.upgrades.vitality ?? 0) +
+      classDef.extraMaxHearts +
+      (this.startZone >= 2 ? 1 : 0);
     this.hearts = this.maxHearts;
     this.embers = 0;
     this.score = 0;
@@ -1341,6 +1491,7 @@ export class AmberAscent3DEngine {
     this.slamsLanded = 0;
     this.airChain = 0;
     this.grazeCount = 0;
+    this.parriesLanded = 0;
     this.lockedEnemyId = null;
     this.manualOrbitCooldown = 0;
     this.autoViewFocus = 'Route';
@@ -1348,15 +1499,19 @@ export class AmberAscent3DEngine {
     this.dashBoostMult = 1.0;
     this.novasUsed = 0;
     this.vampiricCounter = 0;
-    this.blessing = null;
-    this.blessingTime = 0;
-    this.blessingMaxTime = 8;
+    this.blessing = this.heroClass === 'vanguard' ? 'shield' : null;
+    this.blessingTime = this.heroClass === 'vanguard' ? 10 : 0;
+    this.blessingMaxTime = this.heroClass === 'vanguard' ? 10 : 8;
     this.activeRelics = [];
     this.draftChoices = [];
     this.pendingEndlessContinue = false;
     this.causeOfDefeat = '';
     this.runBankedEmbers = 0;
     this.newlyCompletedContracts = [];
+    this.runGrade = null;
+    this.isNewBestScore = false;
+    this.lastAnnouncedStyleRank = 'D';
+    this.activePopups = [];
     this.elapsedSeconds = 0;
     this.hitstopTimer = 0;
     this.shakeMag = 0;
@@ -1368,14 +1523,14 @@ export class AmberAscent3DEngine {
     this.banner = null;
     this.bannerTimer = 0;
 
-    // Ground base sanctuary platform
+    // Ground base sanctuary platform (or Zone Waystone Sanctuary ledge)
     const groundMesh = createPlatformMesh('normal', SHAFT_HALF_W * 2, this.palette);
-    groundMesh.position.set(0, 0, 0);
+    groundMesh.position.set(0, baseStartY, 0);
     this.worldGroup.add(groundMesh);
     this.platforms.push({
       id: this.nextId++,
       x: 0,
-      y: 0,
+      y: baseStartY,
       w: SHAFT_HALF_W * 2,
       kind: 'normal',
       baseX: 0,
@@ -1389,12 +1544,12 @@ export class AmberAscent3DEngine {
       mesh: groundMesh,
     });
 
-    this.highestPlatY = 0;
+    this.highestPlatY = baseStartY;
     this.lastGenX = 0;
     this.lastSafeX = 0;
-    this.lastSafeY = 0;
+    this.lastSafeY = baseStartY;
 
-    this.generateUpTo(42);
+    this.generateUpTo(baseStartY + 42);
     this.syncHeroVisuals(0.016);
   }
 
@@ -1408,19 +1563,28 @@ export class AmberAscent3DEngine {
 
     while (this.highestPlatY < targetY) {
       const f = this.getFloorForY(this.highestPlatY);
-      const stepY = rand(2.15 + Math.min(f - 1, 5) * 0.08, 2.72 + Math.min(f - 1, 5) * 0.1);
+      const stepY = this.genRange(2.15 + Math.min(f - 1, 5) * 0.08, 2.72 + Math.min(f - 1, 5) * 0.1);
+      const prevPlatY = this.highestPlatY;
+      const prevPlatX = this.lastGenX;
       const y = this.highestPlatY + stepY;
 
-      const w = clamp(rand(3.0, 3.8) - Math.min(f - 1, 5) * 0.16, 2.15, 3.8);
+      const w = clamp(this.genRange(3.0, 3.8) - Math.min(f - 1, 5) * 0.16, 2.15, 3.8);
       const maxDx = 4.6;
-      let x = clamp(this.lastGenX + rand(-maxDx, maxDx), -PLAY_LIMIT_X + w / 2, PLAY_LIMIT_X - w / 2);
+      let x = clamp(
+        this.lastGenX + this.genRange(-maxDx, maxDx),
+        -PLAY_LIMIT_X + w / 2,
+        PLAY_LIMIT_X - w / 2
+      );
       if (Math.abs(x - this.lastGenX) < 1.6) {
-        x = this.lastGenX > 0 ? rand(-PLAY_LIMIT_X + w / 2, -0.8) : rand(0.8, PLAY_LIMIT_X - w / 2);
+        x =
+          this.lastGenX > 0
+            ? this.genRange(-PLAY_LIMIT_X + w / 2, -0.8)
+            : this.genRange(0.8, PLAY_LIMIT_X - w / 2);
       }
 
       // Decide safe platform archetype
       let kind: PlatformKind = 'normal';
-      const roll = Math.random();
+      const roll = this.genRand();
       if (f >= 2 && roll < 0.055 + fortuneBonus * 0.5 && Math.abs(y % FLOOR_STEP_UNITS) > 6) {
         kind = 'shrine';
       } else if (roll < 0.14 + fortuneBonus) {
@@ -1431,7 +1595,7 @@ export class AmberAscent3DEngine {
         kind = 'moving';
       }
 
-      const range = kind === 'moving' ? rand(1.1, 2.1) : 0;
+      const range = kind === 'moving' ? this.genRange(1.1, 2.1) : 0;
       const baseX = clamp(x, -PLAY_LIMIT_X + w / 2 + range, PLAY_LIMIT_X - w / 2 - range);
       const mesh = createPlatformMesh(kind, w, this.palette);
       mesh.position.set(baseX, y, 0);
@@ -1461,8 +1625,8 @@ export class AmberAscent3DEngine {
         kind,
         baseX,
         range,
-        speed: rand(1.15, 1.95) + Math.min(f - 1, 6) * 0.08,
-        phase: rand(0, Math.PI * 2),
+        speed: this.genRange(1.15, 1.95) + Math.min(f - 1, 6) * 0.08,
+        phase: this.genRange(0, Math.PI * 2),
         prevX: baseX,
         crumbleState: 'solid',
         crumbleTimer: 0,
@@ -1473,21 +1637,42 @@ export class AmberAscent3DEngine {
       this.platforms.push(plat);
       this.spawnItemsForPlatform(plat, f);
 
+      // Parabolic Ember Jump-Arcs guiding optimal flight lines between ledges
+      if (Math.abs(baseX - prevPlatX) >= 2.0 && stepY >= 2.15 && this.genRand() < 0.34) {
+        for (let k = 1; k <= 3; k++) {
+          const t = k / 4;
+          const arcX = prevPlatX + (baseX - prevPlatX) * t;
+          const arcY = prevPlatY + (y - prevPlatY) * t + Math.sin(t * Math.PI) * 1.45 + 0.65;
+          const arcMesh = createEmberMesh(this.palette);
+          arcMesh.position.set(arcX, arcY, 0);
+          this.worldGroup.add(arcMesh);
+          this.items.push({
+            id: this.nextId++,
+            x: arcX,
+            y: arcY,
+            kind: 'ember',
+            taken: false,
+            seed: this.genRange(0, Math.PI * 2),
+            mesh: arcMesh,
+          });
+        }
+      }
+
       // Optional secondary platform (Treasure Vault ledge or Curse Spike hazard)
       const leftSpace = baseX - w / 2 - -PLAY_LIMIT_X;
       const rightSpace = PLAY_LIMIT_X - (baseX + w / 2);
-      if (Math.random() < 0.28 + Math.min(f, 5) * 0.04) {
-        const sw = rand(1.9, 2.5);
+      if (this.genRand() < 0.28 + Math.min(f, 5) * 0.04) {
+        const sw = this.genRange(1.9, 2.5);
         let sx: number | null = null;
-        if (leftSpace > sw + 0.9 && (leftSpace >= rightSpace || Math.random() < 0.5)) {
-          sx = rand(-PLAY_LIMIT_X + sw / 2, baseX - w / 2 - sw / 2 - 0.7);
+        if (leftSpace > sw + 0.9 && (leftSpace >= rightSpace || this.genRand() < 0.5)) {
+          sx = this.genRange(-PLAY_LIMIT_X + sw / 2, baseX - w / 2 - sw / 2 - 0.7);
         } else if (rightSpace > sw + 0.9) {
-          sx = rand(baseX + w / 2 + sw / 2 + 0.7, PLAY_LIMIT_X - sw / 2);
+          sx = this.genRange(baseX + w / 2 + sw / 2 + 0.7, PLAY_LIMIT_X - sw / 2);
         }
         if (sx !== null) {
-          const isSpike = Math.random() < 0.52 + Math.min(f, 5) * 0.05;
+          const isSpike = this.genRand() < 0.52 + Math.min(f, 5) * 0.05;
           const sideKind: PlatformKind = isSpike ? 'spike' : 'normal';
-          const sy = y + rand(-0.4, 0.4);
+          const sy = y + this.genRange(-0.4, 0.4);
           const sMesh = createPlatformMesh(sideKind, sw, this.palette);
           sMesh.position.set(sx, sy, 0);
           this.worldGroup.add(sMesh);
@@ -1513,13 +1698,13 @@ export class AmberAscent3DEngine {
       }
 
       // Spawn intelligent 3D enemies based on Floor depth
-      if (f >= 2 && kind === 'normal' && Math.random() < 0.16 + Math.min(f, 6) * 0.03) {
-        const rollE = Math.random();
+      if (f >= 2 && kind === 'normal' && this.genRand() < 0.16 + Math.min(f, 6) * 0.03) {
+        const rollE = this.genRand();
         let archetype: 'wisp' | 'sentinel' | 'stalker' = 'wisp';
         if (f >= 4 && rollE < 0.3) archetype = 'stalker';
         else if (f >= 3 && rollE < 0.62) archetype = 'sentinel';
 
-        const eRange = archetype === 'sentinel' ? rand(0.4, 0.8) : rand(1.6, 2.8);
+        const eRange = archetype === 'sentinel' ? this.genRange(0.4, 0.8) : this.genRange(1.6, 2.8);
         const eBaseX = clamp(baseX, -PLAY_LIMIT_X + 0.9 + eRange, PLAY_LIMIT_X - 0.9 - eRange);
         const eY = y + 1.45;
         const eMesh = createEnemyMesh(archetype, this.palette);
@@ -1549,8 +1734,8 @@ export class AmberAscent3DEngine {
           baseX: eBaseX,
           baseY: eY,
           range: eRange,
-          speed: rand(1.3, 2.1) + Math.min(f / 10, 8) * 0.15,
-          phase: rand(0, Math.PI * 2),
+          speed: this.genRange(1.3, 2.1) + Math.min(f / 10, 8) * 0.15,
+          phase: this.genRange(0, Math.PI * 2),
           radius: 0.56,
           hp,
           maxHp: hp,
@@ -1561,7 +1746,7 @@ export class AmberAscent3DEngine {
           hitsSinceAdapt: 0,
           hitCooldown: 0,
           alive: true,
-          fireCooldown: Math.max(1.2, rand(1.6, 2.7) - Math.min(f / 12, 6) * 0.1),
+          fireCooldown: Math.max(1.2, this.genRange(1.6, 2.7) - Math.min(f / 12, 6) * 0.1),
           telegraphTimer: 0,
           laserBeam,
           mesh: eMesh,
@@ -1576,7 +1761,8 @@ export class AmberAscent3DEngine {
   private spawnItemsForPlatform(plat: PlatformEntity, floorNum: number): void {
     if (plat.kind === 'spike') return;
     const fortuneBonus = (this.profile.upgrades.fortune ?? 0) * 0.035;
-    const count = floorNum >= 5 ? 3 : Math.random() < 0.55 ? 2 : Math.random() < 0.55 ? 3 : 1;
+    const count =
+      floorNum >= 5 ? 3 : this.genRand() < 0.55 ? 2 : this.genRand() < 0.55 ? 3 : 1;
     const spacing = Math.min(0.85, (plat.w - 0.6) / Math.max(1, count));
     const startX = plat.x - ((count - 1) * spacing) / 2;
 
@@ -1592,14 +1778,14 @@ export class AmberAscent3DEngine {
         y: iy,
         kind: 'ember',
         taken: false,
-        seed: rand(0, Math.PI * 2),
+        seed: this.genRange(0, Math.PI * 2),
         mesh,
       });
     }
 
-    if (Math.random() < 0.11 + fortuneBonus + (floorNum >= 4 ? 0.04 : 0)) {
+    if (this.genRand() < 0.11 + fortuneBonus + (floorNum >= 4 ? 0.04 : 0)) {
       const kinds: BlessingKind[] = ['shield', 'double', 'surge'];
-      const picked = kinds[Math.floor(Math.random() * kinds.length)];
+      const picked = kinds[Math.floor(this.genRand() * kinds.length)];
       const mesh = createBlessingMesh(picked, this.palette);
       const iy = plat.y + 2.1;
       mesh.position.set(plat.x, iy, 0);
@@ -1611,7 +1797,7 @@ export class AmberAscent3DEngine {
         kind: 'blessing',
         blessingKind: picked,
         taken: false,
-        seed: rand(0, Math.PI * 2),
+        seed: this.genRange(0, Math.PI * 2),
         mesh,
       });
     }
@@ -1837,6 +2023,14 @@ export class AmberAscent3DEngine {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.banner = null;
     }
+    if (this.activePopups.length > 0) {
+      for (let i = this.activePopups.length - 1; i >= 0; i--) {
+        this.activePopups[i].ttl -= dt;
+        if (this.activePopups[i].ttl <= 0) {
+          this.activePopups.splice(i, 1);
+        }
+      }
+    }
 
     // Hitstop freeze frame
     if (this.hitstopTimer > 0) {
@@ -1998,7 +2192,8 @@ export class AmberAscent3DEngine {
       );
     } else {
       // Agile platforming with smooth analog stick OR crisp keyboard/touch steering
-      const accel = this.onGround ? GROUND_ACCEL : AIR_ACCEL;
+      const striderAirMult = this.heroClass === 'strider' && !this.onGround ? 1.18 : 1.0;
+      const accel = (this.onGround ? GROUND_ACCEL : AIR_ACCEL) * striderAirMult;
       let moveAxis = 0;
       if (Math.abs(this.input.analogX) > 0.05) {
         moveAxis = this.input.analogX;
@@ -2222,7 +2417,8 @@ export class AmberAscent3DEngine {
     this.updateEnemiesAndProjectiles(wDt, prevY);
 
     // 5. Collectibles & Magnet
-    const baseMagnet = (this.profile.upgrades.magnet ?? 0) * 1.1;
+    const classDef = this.getHeroClassDef();
+    const baseMagnet = (this.profile.upgrades.magnet ?? 0) * 1.1 + classDef.magnetBonus;
     const marketMagnet = this.floor >= 3 ? 2.6 : 0;
     const relicMagnet = this.hasRelic('magnet_core') ? 3.2 : 0;
     const surgeMagnet = this.blessing === 'surge' ? 5.2 : 0;
@@ -2421,8 +2617,13 @@ export class AmberAscent3DEngine {
   }
 
   private getMaxJumps(): number {
-    // Built-in Double Jump (2) + Blessing (+1) + Phoenix Pinion Relic (+1)
-    return 2 + (this.blessing === 'double' ? 1 : 0) + (this.hasRelic('phoenix_pinion') ? 1 : 0);
+    // Built-in Double Jump (2) + Hero Class (+1 for Strider) + Blessing (+1) + Phoenix Pinion Relic (+1)
+    return (
+      2 +
+      this.getHeroClassDef().extraAirJumps +
+      (this.blessing === 'double' ? 1 : 0) +
+      (this.hasRelic('phoenix_pinion') ? 1 : 0)
+    );
   }
 
   private triggerEightyEighthMilestone(): void {
@@ -2431,6 +2632,7 @@ export class AmberAscent3DEngine {
     this.hearts = Math.min(this.maxHearts, this.hearts + 1);
     this.fury = 100;
     this.invincible = Math.max(this.invincible, 2.0);
+    this.rewardStyle(180, this.px, this.py + 1.5);
     this.sound.playEightyEighthFanfare();
     this.triggerHitstop(0.06);
     this.addShake(0.6);
@@ -2447,10 +2649,17 @@ export class AmberAscent3DEngine {
 
   private applySynergyRewards(synergy: ReturnType<SpireDirector['evaluateSynergy']>): void {
     if (!synergy) return;
-    this.score += synergy.scoreBonus;
+    const classDef = this.getHeroClassDef();
+    const scaledPts = Math.round(
+      synergy.scoreBonus * classDef.synergyScoreMult * this.director.getStyleMultiplier()
+    );
+    this.score += scaledPts;
     this.addFury(synergy.furyBonus);
+    this.rewardStyle(85, this.px, this.py + 1.4);
+    this.spawnPopup(this.px, this.py + 1.3, synergy.callout.title.toUpperCase(), synergy.callout.accentHex, `+${scaledPts}`, 1.1);
     if (synergy.healHeart) {
       this.hearts = Math.min(this.maxHearts, this.hearts + 1);
+      this.spawnPopup(this.px, this.py + 1.85, '+1 HEART', '#34D399');
     }
     if (synergy.restoreAirJump) {
       this.jumpsUsed = Math.max(0, this.jumpsUsed - 1);
@@ -2475,23 +2684,23 @@ export class AmberAscent3DEngine {
   private executeMeteorSlamImpact(x: number, y: number): void {
     this.slamsLanded += 1;
     const crowned = this.hasRelic('meteor_crown');
+    const classDef = this.getHeroClassDef();
     this.scaleX = 1.48;
     this.scaleY = 0.56;
     this.targetFov = crowned ? 56 : 54;
     this.triggerHitstop(crowned ? 0.055 : 0.045);
     this.addShake(crowned ? 0.68 : 0.52);
     this.sound.playMeteorSlamImpact();
-    this.spawnShockwave(x, y + 0.15, 0xff6b1a, crowned ? 7.6 : 5.2);
-    this.spawnShockwave(x, y + 0.15, 0xfde047, crowned ? 5.2 : 3.6);
+    this.spawnShockwave(x, y + 0.15, 0xff6b1a, (crowned ? 7.6 : 5.2) * classDef.slamRadiusMult);
+    this.spawnShockwave(x, y + 0.15, 0xfde047, (crowned ? 5.2 : 3.6) * classDef.slamRadiusMult);
     this.burstParticles(x, y + 0.2, crowned ? 38 : 26, 0xff6b1a, 4, 15, -10);
 
-    const blastR = crowned ? 8.2 : 5.4;
+    const blastR = (crowned ? 8.2 : 5.4) * classDef.slamRadiusMult;
     let hits = 0;
     for (const proj of this.projectiles) {
-      if (Math.hypot(proj.x - x, proj.y - y) <= blastR) {
-        proj.life = 0;
+      if (!proj.isDeflected && Math.hypot(proj.x - x, proj.y - y) <= blastR) {
+        this.deflectProjectile(proj);
         hits += 1;
-        this.burstParticles(proj.x, proj.y, 6, 0xfde047, 2, 6);
       }
     }
 
@@ -2925,8 +3134,11 @@ export class AmberAscent3DEngine {
           this.airChain += 1;
           const chainBounceBoost = 1 + Math.min(0.22, (this.airChain - 1) * 0.055);
           if (this.airChain >= 2) {
-            this.score += this.airChain * 45;
+            const chainPts = Math.round(this.airChain * 55 * this.director.getStyleMultiplier());
+            this.score += chainPts;
             this.addFury(6);
+            this.rewardStyle(38, enemy.x, enemy.y + 0.8);
+            this.spawnPopup(enemy.x, enemy.y + 0.9, `AIR x${this.airChain}!`, '#38BDF8', `+${chainPts}`);
           }
           this.damageOrDefeatEnemy(enemy, hitSource, isSlamming ? 2 : 1);
           if (isStomp || isSlamming) {
@@ -2955,50 +3167,131 @@ export class AmberAscent3DEngine {
       }
     }
 
-    // Update enemy projectiles + Solar Graze Close-Dodge System
+    // Update projectiles: Solar Parry Homing Counter-Bolts + Solar Graze Close-Dodge
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
-      pr.life -= wDt;
-      pr.x += pr.vx * wDt;
-      pr.y += pr.vy * wDt;
+      const stepDt = pr.isDeflected ? Math.max(wDt, 0.014) : wDt;
+      pr.life -= stepDt;
+
+      // Homing steering for Solar Parried golden counter-bolts
+      if (pr.isDeflected) {
+        let nearest: EnemyEntity | null = null;
+        let bestD = 18;
+        for (const enemy of this.enemies) {
+          if (!enemy.alive) continue;
+          const d = Math.hypot(enemy.x - pr.x, enemy.y - pr.y);
+          if (d < bestD) {
+            bestD = d;
+            nearest = enemy;
+          }
+        }
+        if (nearest) {
+          const toX = nearest.x - pr.x;
+          const toY = nearest.y - pr.y;
+          const len = Math.max(0.01, Math.hypot(toX, toY));
+          pr.vx = THREE.MathUtils.damp(pr.vx, (toX / len) * 19.5, 10, stepDt);
+          pr.vy = THREE.MathUtils.damp(pr.vy, (toY / len) * 19.5, 10, stepDt);
+        }
+      }
+
+      pr.x += pr.vx * stepDt;
+      pr.y += pr.vy * stepDt;
       pr.mesh.position.set(pr.x, pr.y, 0);
-      pr.mesh.rotation.z += wDt * 8;
+      pr.mesh.rotation.z += stepDt * (pr.isDeflected ? 14 : 8);
 
       if (
         pr.life <= 0 ||
-        Math.abs(pr.x) > SHAFT_HALF_W + 1 ||
-        Math.abs(pr.y - this.cameraY) > 15
+        Math.abs(pr.x) > SHAFT_HALF_W + 1.5 ||
+        Math.abs(pr.y - this.cameraY) > 16
       ) {
         this.worldGroup.remove(pr.mesh);
         this.projectiles.splice(i, 1);
         continue;
       }
 
+      if (pr.isDeflected) {
+        for (const enemy of this.enemies) {
+          if (!enemy.alive) continue;
+          if (Math.hypot(enemy.x - pr.x, enemy.y - pr.y) < enemy.radius + 0.55) {
+            pr.life = 0;
+            this.spawnPopup(enemy.x, enemy.y + 0.8, 'PARRY HIT!', '#FDE047', '2x DMG', 1.12);
+            this.spawnShockwave(pr.x, pr.y, 0xfde047, 3.0);
+            this.burstParticles(pr.x, pr.y, 16, 0xfde047, 3, 10, -4);
+            this.damageOrDefeatEnemy(enemy, 'dash', 2);
+            break;
+          }
+        }
+        continue;
+      }
+
       const projDist = Math.hypot(this.px - pr.x, this.py + 0.55 - pr.y);
-      if (projDist < 0.64) {
+      if (projDist < 0.72) {
         if (this.dashTimer > 0 || this.slamActive) {
-          pr.life = 0;
-          this.addFury(10);
-          this.score += 65;
-          this.sound.playGraze();
-          this.burstParticles(pr.x, pr.y, 12, 0x38bdf8, 2.5, 8);
+          // SOLAR PARRY: convert enemy projectile into a golden homing counter-bolt!
+          this.deflectProjectile(pr);
         } else {
           pr.life = 0;
           this.damagePlayer('Sentinel Plasma');
         }
-      } else if (!pr.grazed && projDist < 1.38 && (!this.onGround || this.dashTimer > 0)) {
+      } else if (!pr.grazed && projDist < 1.42 && (!this.onGround || this.dashTimer > 0)) {
         // Clutch Solar Graze Dodge: rewards bold aerial evasion!
         pr.grazed = true;
         this.grazeCount += 1;
-        this.score += 120;
+        const grazePts = Math.round(120 * this.director.getStyleMultiplier());
+        this.score += grazePts;
         this.addFury(15);
         this.dashCooldown = Math.max(0, this.dashCooldown - 0.75);
         this.director.recordEnemyCrushed(false);
+        this.rewardStyle(45, this.px, this.py + 1.1);
+        this.spawnPopup(this.px, this.py + 1.1, 'GRAZE!', '#38BDF8', `+${grazePts}`);
         this.sound.playGraze();
         this.spawnShockwave(this.px, this.py + 0.55, 0x38bdf8, 2.1);
         this.burstParticles(pr.x, pr.y, 10, 0x38bdf8, 2, 7, -2);
       }
     }
+  }
+
+  private deflectProjectile(pr: ProjectileEntity): void {
+    if (pr.isDeflected) return;
+    pr.isDeflected = true;
+    pr.grazed = true;
+    pr.life = 2.6;
+    pr.mesh.material = this.palette.emberOuterMat;
+    pr.mesh.scale.setScalar(1.45);
+
+    // Aim immediately toward nearest live enemy or launch upward
+    let target: EnemyEntity | null = null;
+    let bestD = 18;
+    for (const enemy of this.enemies) {
+      if (!enemy.alive) continue;
+      const d = Math.hypot(enemy.x - pr.x, enemy.y - pr.y);
+      if (d < bestD) {
+        bestD = d;
+        target = enemy;
+      }
+    }
+    if (target) {
+      const dx = target.x - pr.x;
+      const dy = target.y - pr.y;
+      const len = Math.max(0.01, Math.hypot(dx, dy));
+      pr.vx = (dx / len) * 19.0;
+      pr.vy = (dy / len) * 19.0;
+    } else {
+      pr.vx = -pr.vx * 1.6;
+      pr.vy = Math.max(14, -pr.vy * 1.6);
+    }
+
+    this.parriesLanded += 1;
+    const parryPts = Math.round(160 * this.director.getStyleMultiplier());
+    this.score += parryPts;
+    this.addFury(16);
+    this.dashCooldown = Math.max(0, this.dashCooldown - 0.9);
+    this.rewardStyle(75, pr.x, pr.y + 0.6);
+    this.spawnPopup(pr.x, pr.y + 0.7, 'SOLAR PARRY!', '#FDE047', `+${parryPts}`, 1.12);
+    this.sound.playLockOnStrike();
+    this.triggerHitstop(0.032);
+    this.spawnShockwave(pr.x, pr.y, 0xfde047, 2.8);
+    this.burstParticles(pr.x, pr.y, 14, 0xfde047, 3, 9, -2);
   }
 
   private fireDirectionalProjectile(x: number, y: number, angle: number, spd: number): void {
@@ -3063,6 +3356,10 @@ export class AmberAscent3DEngine {
     }
 
     enemy.hp -= finalDmg;
+    if (isCounterCrit) {
+      this.rewardStyle(90, enemy.x, enemy.y + 0.9);
+      this.spawnPopup(enemy.x, enemy.y + 1.0, 'COUNTER 2x!', '#FDE047', 'STANCE BREAK', 1.15);
+    }
     if (enemy.hp > 0) {
       enemy.hitCooldown = 0.28;
       this.sound.playWispStomp();
@@ -3094,9 +3391,11 @@ export class AmberAscent3DEngine {
       (this.floor >= 56 ? 2 : this.floor >= 23 ? 1.5 : 1) *
       (this.combo >= 5 ? 1.5 : 1) *
       (this.activeEvent === 'eclipse' ? 2 : 1) *
-      eclipseZoneMult;
+      eclipseZoneMult *
+      this.director.getStyleMultiplier();
     const basePts = isFinalBoss ? 1200 : isWarden ? 360 : enemy.archetype === 'wisp' ? 35 : 55;
-    this.score += Math.round(basePts * scoreMult);
+    const pts = Math.round(basePts * scoreMult);
+    this.score += pts;
     this.embers += isFinalBoss ? 28 : isWarden ? 12 : 2;
     this.addFury(isWarden ? 45 : 18);
 
@@ -3106,6 +3405,7 @@ export class AmberAscent3DEngine {
         this.vampiricCounter = 0;
         this.hearts = Math.min(this.maxHearts, this.hearts + 1);
         this.addFury(25);
+        this.spawnPopup(this.px, this.py + 1.5, '+1 HEART', '#34D399', 'SANGUINE');
       }
     }
 
@@ -3145,10 +3445,12 @@ export class AmberAscent3DEngine {
 
   private addFury(amount: number): void {
     const zoneDef = getZoneForFloor(this.floor);
+    const clutchBonus = this.hearts === 1 ? 1.35 : 1.0;
     const mult =
       (this.hasRelic('nova_amplifier') ? 1.45 : 1) *
       (this.activeEvent === 'eclipse' ? 1.5 : 1) *
-      (zoneDef.mutator === 'eclipse_shroud' ? 1.3 : 1);
+      (zoneDef.mutator === 'eclipse_shroud' ? 1.3 : 1) *
+      clutchBonus;
     this.fury = Math.min(100, this.fury + amount * mult);
   }
 
@@ -3176,13 +3478,16 @@ export class AmberAscent3DEngine {
           throneMult *
           feverMult *
           greedMult *
-          eclipseMult
+          eclipseMult *
+          this.director.getStyleMultiplier()
       );
       this.score += pts;
       this.addFury(8);
+      this.rewardStyle(14 + Math.min(16, this.combo * 1.5), item.x, item.y + 0.5);
       this.sound.playEmber(this.combo);
       if (this.combo === 5 || this.combo === 10 || this.combo === 15) {
         this.sound.playComboMilestone(this.combo);
+        this.spawnPopup(item.x, item.y + 0.9, `${this.combo}x FEVER!`, '#FDE047', undefined, 1.08);
       }
       this.burstParticles(item.x, item.y, 10, 0xfde047, 2, 7, -6);
     } else if (item.kind === 'blessing' && item.blessingKind) {
@@ -3289,6 +3594,7 @@ export class AmberAscent3DEngine {
     this.hearts -= 1;
     this.combo = 0;
     this.director.recordPlayerHit();
+    this.lastAnnouncedStyleRank = this.director.getStyleRank();
     this.invincible = 1.5;
     this.hitFlash = 0.25;
     this.sound.playHit();
@@ -3299,6 +3605,9 @@ export class AmberAscent3DEngine {
     if (this.hearts <= 0) {
       this.triggerDefeat(source);
     } else {
+      if (this.hearts === 1) {
+        this.spawnPopup(this.px, this.py + 1.5, 'CLUTCH FOCUS!', '#FB7185', '+35% FURY');
+      }
       this.emitHud(true);
     }
   }
@@ -3375,21 +3684,39 @@ export class AmberAscent3DEngine {
     this.spawnShockwave(this.px, this.py + 0.8, 0xfde047, 7.5);
     this.burstParticles(this.px, this.py + 0.8, 50, 0xfde047, 5, 16, -6);
 
-    const { updated, completedContracts, totalBanked } = commitRunToProfile(this.profile, {
-      score: this.score,
-      embers: this.embers,
+    this.runGrade = this.director.computeRunGrade({
+      won: true,
       floor: this.floor,
+      startFloor: this.startFloor,
+      elapsedSeconds: this.elapsedSeconds,
       enemiesCrushed: this.enemiesCrushed,
       wardensSlain: this.wardensSlain,
-      slamsLanded: this.slamsLanded,
+      parriesLanded: this.parriesLanded,
+      grazeCount: this.grazeCount,
       maxCombo: this.maxComboReached,
-      novasUsed: this.novasUsed,
-      trialMultiplier: this.getTrialMultiplier(),
-      won: true,
     });
+
+    const { updated, completedContracts, totalBanked, isNewBestScore } = commitRunToProfile(
+      this.profile,
+      {
+        mode: this.mode,
+        score: this.score,
+        embers: this.embers,
+        floor: this.floor,
+        enemiesCrushed: this.enemiesCrushed,
+        wardensSlain: this.wardensSlain,
+        slamsLanded: this.slamsLanded,
+        maxCombo: this.maxComboReached,
+        novasUsed: this.novasUsed,
+        trialMultiplier: this.getTrialMultiplier(),
+        peakStyleRank: this.runGrade.peakStyleRank,
+        won: true,
+      }
+    );
     this.profile = updated;
     this.runBankedEmbers = totalBanked;
     this.newlyCompletedContracts = completedContracts;
+    this.isNewBestScore = isNewBestScore;
     this.onProfileChange(updated);
     this.emitHud(true);
   }
@@ -3400,21 +3727,39 @@ export class AmberAscent3DEngine {
     this.clearInputs();
     this.sound.playDefeat();
 
-    const { updated, completedContracts, totalBanked } = commitRunToProfile(this.profile, {
-      score: this.score,
-      embers: this.embers,
+    this.runGrade = this.director.computeRunGrade({
+      won: false,
       floor: this.floor,
+      startFloor: this.startFloor,
+      elapsedSeconds: this.elapsedSeconds,
       enemiesCrushed: this.enemiesCrushed,
       wardensSlain: this.wardensSlain,
-      slamsLanded: this.slamsLanded,
+      parriesLanded: this.parriesLanded,
+      grazeCount: this.grazeCount,
       maxCombo: this.maxComboReached,
-      novasUsed: this.novasUsed,
-      trialMultiplier: this.getTrialMultiplier(),
-      won: false,
     });
+
+    const { updated, completedContracts, totalBanked, isNewBestScore } = commitRunToProfile(
+      this.profile,
+      {
+        mode: this.mode,
+        score: this.score,
+        embers: this.embers,
+        floor: this.floor,
+        enemiesCrushed: this.enemiesCrushed,
+        wardensSlain: this.wardensSlain,
+        slamsLanded: this.slamsLanded,
+        maxCombo: this.maxComboReached,
+        novasUsed: this.novasUsed,
+        trialMultiplier: this.getTrialMultiplier(),
+        peakStyleRank: this.runGrade.peakStyleRank,
+        won: false,
+      }
+    );
     this.profile = updated;
     this.runBankedEmbers = totalBanked;
     this.newlyCompletedContracts = completedContracts;
+    this.isNewBestScore = isNewBestScore;
     this.onProfileChange(updated);
     this.emitHud(true);
   }
@@ -3935,6 +4280,7 @@ export class AmberAscent3DEngine {
   }
 
   private emitHud(force: boolean): void {
+    const classDef = this.getHeroClassDef();
     const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
     const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
     const maxJumps = this.getMaxJumps();
@@ -3973,6 +4319,9 @@ export class AmberAscent3DEngine {
       phase: this.phase,
       mode: this.mode,
       trial: this.trial,
+      heroClass: this.heroClass,
+      startZone: this.startZone,
+      dailySeedLabel: this.dailySeedLabel,
       realmId: this.realm.id,
       cameraPreset: this.cameraPreset,
       hearts: Math.max(0, this.hearts),
@@ -3991,6 +4340,20 @@ export class AmberAscent3DEngine {
       fury: Math.floor(this.fury),
       flowScore: this.director.getFlowScore(),
       flowBand: this.director.getFlowBand(),
+      styleRank: this.director.getStyleRank(),
+      stylePoints: this.director.getStyleProgressPct(),
+      styleMultiplier: this.director.getStyleMultiplier(),
+      parriesLanded: this.parriesLanded,
+      clutchActive: this.phase === 'playing' && this.hearts === 1,
+      popups: this.activePopups.map(({ id, text, subtext, xPct, yPct, accentHex, scale }) => ({
+        id,
+        text,
+        subtext,
+        xPct,
+        yPct,
+        accentHex,
+        scale,
+      })),
       activeSynergy: this.director.getActiveSynergy(),
       jumpsRemaining,
       maxJumps,
@@ -4014,9 +4377,11 @@ export class AmberAscent3DEngine {
       orbitAngleDeg: Math.round(normDeg),
       cameraZoom: Number(this.orbitTargetZoom.toFixed(2)),
       dashCooldown: Number(this.dashCooldown.toFixed(1)),
-      dashMaxCooldown: Number((2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic).toFixed(1)),
+      dashMaxCooldown: Number(
+        (2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic * classDef.dashCooldownMult).toFixed(1)
+      ),
       chronoCooldown: Number(this.chronoCooldown.toFixed(1)),
-      chronoMaxCooldown: Number((10.0 * chronoRelic).toFixed(1)),
+      chronoMaxCooldown: Number((10.0 * chronoRelic * classDef.chronoCooldownMult).toFixed(1)),
       chronoActive: this.chronoTimer > 0,
       blessing: this.blessing,
       blessingTime: Math.ceil(this.blessingTime),
@@ -4033,6 +4398,8 @@ export class AmberAscent3DEngine {
       newlyCompletedContracts: this.newlyCompletedContracts,
       causeOfDefeat: this.causeOfDefeat,
       banner: this.banner,
+      runGrade: this.runGrade,
+      isNewBestScore: this.isNewBestScore,
     };
     const key = JSON.stringify(snap);
     if (force || key !== this.lastHudKey) {

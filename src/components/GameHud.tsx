@@ -26,9 +26,11 @@ import {
 } from 'lucide-react';
 import {
   CameraPreset,
+  FloatingPopup,
   HudSnapshot,
   RadarBlip,
   REALMS,
+  StyleRank,
   TARGET_EMBERS,
   TARGET_FLOOR,
 } from '../game/types';
@@ -77,6 +79,49 @@ const RADAR_COLORS: Record<RadarBlip['archetype'], string> = {
   sentinel: '#38BDF8',
   wisp: '#FF8C42',
 };
+
+const STYLE_RANK_COLORS: Record<StyleRank, string> = {
+  D: '#A1A1AA',
+  C: '#94A3B8',
+  B: '#34D399',
+  A: '#38BDF8',
+  S: '#FF6B1A',
+  SS: '#FB7185',
+  '88X': '#FDE047',
+};
+
+function FloatingCombatPopups({ popups }: { popups: FloatingPopup[] }) {
+  if (popups.length === 0) return null;
+  return (
+    <div className="pointer-events-none fixed inset-0 z-15 overflow-hidden" aria-hidden="true">
+      {popups.map((p) => (
+        <div
+          key={p.id}
+          className="animate-popup-float absolute flex flex-col items-center text-center"
+          style={{
+            left: `${p.xPct}%`,
+            top: `${p.yPct}%`,
+          }}
+        >
+          <span
+            className="font-display font-extrabold tracking-wide whitespace-nowrap drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)]"
+            style={{
+              color: p.accentHex,
+              fontSize: `${Math.round(14 * p.scale)}px`,
+            }}
+          >
+            {p.text}
+          </span>
+          {p.subtext && (
+            <span className="font-mono-num text-[10px] font-bold text-[#FAF5EE] whitespace-nowrap drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+              {p.subtext}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function HeartIcon({ filled }: { filled: boolean }) {
   return (
@@ -213,9 +258,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const realm = REALMS.find((r) => r.id === hud.realmId) ?? REALMS[0];
   const isEndless = hud.mode === 'endless';
-  const floorProgress = isEndless
-    ? hud.fury
-    : Math.min(100, (Math.min(hud.floor, TARGET_FLOOR) / TARGET_FLOOR) * 100);
+  const isDaily = hud.mode === 'daily';
+  const floorProgress =
+    isEndless || isDaily
+      ? hud.fury
+      : Math.min(100, (Math.min(hud.floor, TARGET_FLOOR) / TARGET_FLOOR) * 100);
+  const styleColor = STYLE_RANK_COLORS[hud.styleRank];
 
   const dashReady = hud.dashCooldown <= 0.01;
   const dashPct = dashReady
@@ -256,6 +304,9 @@ export const GameHud: React.FC<GameHudProps> = ({
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
       {/* Diegetic 360° Curved Perimeter Threat Radar */}
       <PerimeterThreatRadar blips={hud.radarBlips} />
+
+      {/* 3D-Projected Floating Combat Popups */}
+      <FloatingCombatPopups popups={hud.popups} />
 
       {/* TOP PERIMETER HUD BAR (Compact, leaves full 3D spire clear) */}
       <div className="fixed inset-x-0 top-0 flex items-start justify-between gap-2 p-2.5 sm:p-3.5">
@@ -341,27 +392,65 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="font-semibold text-[#7DD3FC]">Graze {hud.grazeCount}</span>
               </>
             )}
+
+            {hud.parriesLanded >= 1 && (
+              <>
+                <span className="text-white/20" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-semibold text-[#FDE047]">Parry {hud.parriesLanded}</span>
+              </>
+            )}
           </div>
 
-          {/* Live SpireDirector Flow Readout */}
-          <div className="flex items-center gap-2 pt-0.5">
-            <span
-              className="inline-flex items-center gap-1 text-[10px] font-mono-num font-semibold whitespace-nowrap"
-              style={{ color: flowColor }}
-            >
-              <Activity className="h-3 w-3" />
-              Flow {Math.round(hud.flowScore)} · {hud.flowBand}
-            </span>
-            <div className="h-1 w-16 overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full transition-all duration-150"
-                style={{
-                  width: `${Math.max(4, Math.min(100, hud.flowScore))}%`,
-                  backgroundColor: flowColor,
-                }}
-              />
+          {/* Live SpireDirector Flow + Style Rank Meter */}
+          <div className="flex items-center justify-between gap-2.5 pt-0.5">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-mono-num font-semibold whitespace-nowrap"
+                style={{ color: flowColor }}
+              >
+                <Activity className="h-3 w-3" />
+                Flow {Math.round(hud.flowScore)}
+              </span>
+              <div className="h-1 w-11 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${Math.max(4, Math.min(100, hud.flowScore))}%`,
+                    backgroundColor: flowColor,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span
+                className="font-display text-xs font-extrabold leading-none"
+                style={{ color: styleColor }}
+              >
+                {hud.styleRank}
+              </span>
+              <span className="font-mono-num text-[10px] font-semibold text-[#FAF5EE]/75 whitespace-nowrap">
+                {hud.styleMultiplier.toFixed(2)}x
+              </span>
+              <div className="h-1 w-10 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${Math.max(4, hud.stylePoints)}%`,
+                    backgroundColor: styleColor,
+                  }}
+                />
+              </div>
             </div>
           </div>
+
+          {hud.clutchActive && (
+            <div className="text-[10px] font-mono-num font-semibold text-[#FDA4AF] whitespace-nowrap">
+              Clutch Focus · +35% Fury Gain
+            </div>
+          )}
         </div>
 
         {/* Top-Center: 88-Floor Zone & Mutator, Boss Adaptation Callout, Kinetic Synergy & Banner */}
@@ -369,9 +458,11 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="w-full min-w-[175px] sm:min-w-[270px] rounded-xl border border-white/10 bg-[#0d0806]/86 px-3 py-1.5 shadow-lg">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-display font-semibold text-[#FAF5EE] truncate">
-                {isEndless
-                  ? `F${hud.floor} · Endless Spire`
-                  : `F${Math.min(hud.floor, TARGET_FLOOR)}/${TARGET_FLOOR} · Z${hud.zoneIndex} ${hud.zoneName}`}
+                {isDaily
+                  ? `F${hud.floor} · Daily Spire`
+                  : isEndless
+                    ? `F${hud.floor} · Endless Spire`
+                    : `F${Math.min(hud.floor, TARGET_FLOOR)}/${TARGET_FLOOR} · Z${hud.zoneIndex} ${hud.zoneName}`}
               </span>
               <span className="font-mono-num text-[11px] text-[#FAF5EE]/65 shrink-0">
                 {hud.altitudeMeters}m

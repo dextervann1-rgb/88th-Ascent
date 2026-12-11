@@ -1,13 +1,26 @@
 import {
   CONTRACTS,
   ContractDef,
+  GameMode,
+  HERO_CLASSES,
+  HeroClassId,
   META_UPGRADES,
   PROFILE_STORAGE_KEY,
   ProfileState,
   REALMS,
   RealmId,
+  STYLE_RANK_ORDER,
+  StyleRank,
   UpgradeId,
 } from './types';
+
+export function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export function getDefaultProfile(): ProfileState {
   return {
@@ -19,6 +32,7 @@ export function getDefaultProfile(): ProfileState {
     totalWispsCrushed: 0,
     totalWardensSlain: 0,
     selectedRealm: 'obsidian_forge',
+    selectedClass: 'vanguard',
     unlockedRealms: ['obsidian_forge', 'glacial_spire', 'emerald_sanctum'],
     upgrades: {
       vitality: 0,
@@ -28,6 +42,9 @@ export function getDefaultProfile(): ProfileState {
       fortune: 0,
     },
     completedContracts: [],
+    dailyBestDate: '',
+    dailyBestScore: 0,
+    bestStyleRank: 'D',
   };
 }
 
@@ -37,9 +54,17 @@ export function loadProfile(): ProfileState {
     const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<ProfileState>;
+    const validClass = HERO_CLASSES.some((c) => c.id === parsed.selectedClass)
+      ? (parsed.selectedClass as HeroClassId)
+      : defaults.selectedClass;
+    const validRank = STYLE_RANK_ORDER.includes(parsed.bestStyleRank as StyleRank)
+      ? (parsed.bestStyleRank as StyleRank)
+      : defaults.bestStyleRank;
     return {
       ...defaults,
       ...parsed,
+      selectedClass: validClass,
+      bestStyleRank: validRank,
       unlockedRealms: Array.isArray(parsed.unlockedRealms)
         ? Array.from(new Set([...defaults.unlockedRealms, ...parsed.unlockedRealms]))
         : defaults.unlockedRealms,
@@ -62,6 +87,12 @@ export function saveProfile(profile: ProfileState): void {
   } catch {
     // Ignore storage errors in restricted environments
   }
+}
+
+export function selectHeroClass(profile: ProfileState, heroClass: HeroClassId): ProfileState {
+  const updated: ProfileState = { ...profile, selectedClass: heroClass };
+  saveProfile(updated);
+  return updated;
 }
 
 export function getUpgradeCost(id: UpgradeId, currentLevel: number): number {
@@ -113,6 +144,7 @@ export function unlockOrSelectRealm(profile: ProfileState, realmId: RealmId): Pr
 }
 
 export interface RunSummaryInput {
+  mode: GameMode;
   score: number;
   embers: number;
   floor: number;
@@ -122,13 +154,19 @@ export interface RunSummaryInput {
   maxCombo: number;
   novasUsed: number;
   trialMultiplier: number;
+  peakStyleRank: StyleRank;
   won: boolean;
 }
 
 export function commitRunToProfile(
   profile: ProfileState,
   summary: RunSummaryInput
-): { updated: ProfileState; completedContracts: ContractDef[]; totalBanked: number } {
+): {
+  updated: ProfileState;
+  completedContracts: ContractDef[];
+  totalBanked: number;
+  isNewBestScore: boolean;
+} {
   const newlyCompleted: ContractDef[] = [];
   let bonusEmbers = 0;
 
@@ -150,8 +188,21 @@ export function commitRunToProfile(
     }
   }
 
-  const scaledRunEmbers = Math.round(summary.embers * Math.max(1, summary.trialMultiplier));
+  const dailyMult = summary.mode === 'daily' ? 1.25 : 1.0;
+  const scaledRunEmbers = Math.round(summary.embers * Math.max(1, summary.trialMultiplier) * dailyMult);
   const totalBanked = scaledRunEmbers + bonusEmbers + (summary.won ? 20 : 0);
+
+  const todayKey = getTodayDateKey();
+  const prevDailyBest = profile.dailyBestDate === todayKey ? profile.dailyBestScore : 0;
+  const isDailyRun = summary.mode === 'daily';
+  const nextDailyBest = isDailyRun ? Math.max(prevDailyBest, summary.score) : prevDailyBest;
+  const isNewBestScore = isDailyRun
+    ? summary.score > prevDailyBest && summary.score > 0
+    : summary.score > profile.bestScore && summary.score > 0;
+
+  const prevRankIdx = STYLE_RANK_ORDER.indexOf(profile.bestStyleRank ?? 'D');
+  const nextRankIdx = STYLE_RANK_ORDER.indexOf(summary.peakStyleRank);
+  const bestStyleRank = nextRankIdx > prevRankIdx ? summary.peakStyleRank : profile.bestStyleRank ?? 'D';
 
   const updated: ProfileState = {
     ...profile,
@@ -166,8 +217,11 @@ export function commitRunToProfile(
       ...profile.completedContracts,
       ...newlyCompleted.map((c) => c.id),
     ],
+    dailyBestDate: isDailyRun ? todayKey : profile.dailyBestDate,
+    dailyBestScore: nextDailyBest,
+    bestStyleRank,
   };
 
   saveProfile(updated);
-  return { updated, completedContracts: newlyCompleted, totalBanked };
+  return { updated, completedContracts: newlyCompleted, totalBanked, isNewBestScore };
 }

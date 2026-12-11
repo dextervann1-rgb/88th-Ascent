@@ -6,7 +6,103 @@ export type GamePhase =
   | 'victory'
   | 'defeat';
 
-export type GameMode = 'campaign' | 'endless';
+export type GameMode = 'campaign' | 'endless' | 'daily';
+
+export type HeroClassId = 'vanguard' | 'strider' | 'arcanist';
+
+export interface HeroClassDef {
+  id: HeroClassId;
+  name: string;
+  shortName: string;
+  role: string;
+  perkSummary: string;
+  accentHex: string;
+  extraMaxHearts: number;
+  extraAirJumps: number;
+  dashCooldownMult: number;
+  chronoCooldownMult: number;
+  startingFury: number;
+  slamRadiusMult: number;
+  magnetBonus: number;
+  synergyScoreMult: number;
+}
+
+export const HERO_CLASSES: HeroClassDef[] = [
+  {
+    id: 'vanguard',
+    name: 'Solar Vanguard',
+    shortName: 'Vanguard',
+    role: 'Heavy Bruiser',
+    perkSummary: '+1 Max Heart · +25% Meteor Slam radius · Reinforced Aegis',
+    accentHex: '#FF6B1A',
+    extraMaxHearts: 1,
+    extraAirJumps: 0,
+    dashCooldownMult: 1.0,
+    chronoCooldownMult: 1.0,
+    startingFury: 10,
+    slamRadiusMult: 1.25,
+    magnetBonus: 0,
+    synergyScoreMult: 1.0,
+  },
+  {
+    id: 'strider',
+    name: 'Zephyr Strider',
+    shortName: 'Strider',
+    role: 'Aerial Acrobat',
+    perkSummary: 'Triple Jump from Floor 1 · -20% Dash cooldown · Agile air control',
+    accentHex: '#38BDF8',
+    extraMaxHearts: 0,
+    extraAirJumps: 1,
+    dashCooldownMult: 0.8,
+    chronoCooldownMult: 1.0,
+    startingFury: 0,
+    slamRadiusMult: 1.0,
+    magnetBonus: 0.6,
+    synergyScoreMult: 1.05,
+  },
+  {
+    id: 'arcanist',
+    name: 'Chrono Arcanist',
+    shortName: 'Arcanist',
+    role: 'Time Weaver',
+    perkSummary: '+35 Starting Fury · -25% Chrono cooldown · +25% Synergy & Magnet',
+    accentHex: '#C084FC',
+    extraMaxHearts: 0,
+    extraAirJumps: 0,
+    dashCooldownMult: 0.92,
+    chronoCooldownMult: 0.75,
+    startingFury: 35,
+    slamRadiusMult: 1.0,
+    magnetBonus: 1.8,
+    synergyScoreMult: 1.25,
+  },
+];
+
+export type StyleRank = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | '88X';
+
+export const STYLE_RANK_ORDER: StyleRank[] = ['D', 'C', 'B', 'A', 'S', 'SS', '88X'];
+
+export interface FloatingPopup {
+  id: number;
+  text: string;
+  subtext?: string;
+  xPct: number;
+  yPct: number;
+  accentHex: string;
+  scale: number;
+}
+
+export interface RunGradeSummary {
+  overall: StyleRank;
+  speedGrade: StyleRank;
+  styleGrade: StyleRank;
+  flowGrade: StyleRank;
+  executionGrade: StyleRank;
+  peakStyleRank: StyleRank;
+  parriesLanded: number;
+  grazeCount: number;
+  headline: string;
+}
 
 export type TrialId = 'standard' | 'solar_blitz' | 'iron_sovereign';
 
@@ -613,9 +709,13 @@ export interface ProfileState {
   totalWispsCrushed: number;
   totalWardensSlain: number;
   selectedRealm: RealmId;
+  selectedClass: HeroClassId;
   unlockedRealms: RealmId[];
   upgrades: Record<UpgradeId, number>;
   completedContracts: string[];
+  dailyBestDate: string;
+  dailyBestScore: number;
+  bestStyleRank: StyleRank;
 }
 
 export interface DistrictBanner {
@@ -642,6 +742,9 @@ export interface HudSnapshot {
   phase: GamePhase;
   mode: GameMode;
   trial: TrialId;
+  heroClass: HeroClassId;
+  startZone: number;
+  dailySeedLabel: string;
   realmId: RealmId;
   cameraPreset: CameraPreset;
   hearts: number;
@@ -660,6 +763,12 @@ export interface HudSnapshot {
   fury: number; // 0..100
   flowScore: number; // 0..100 real-time SpireDirector Flow Score
   flowBand: 'Calm' | 'Flow' | 'Apex';
+  styleRank: StyleRank;
+  stylePoints: number; // 0..100 progress inside current rank band
+  styleMultiplier: number; // 1.0x .. 2.5x live score multiplier
+  parriesLanded: number;
+  clutchActive: boolean;
+  popups: FloatingPopup[];
   activeSynergy: ActiveSynergyCallout | null;
   jumpsRemaining: number;
   maxJumps: number;
@@ -702,6 +811,8 @@ export interface HudSnapshot {
   newlyCompletedContracts: ContractDef[];
   causeOfDefeat: string;
   banner: DistrictBanner | null;
+  runGrade: RunGradeSummary | null;
+  isNewBestScore: boolean;
 }
 
 export const PROFILE_STORAGE_KEY = 'amber_ascent_profile_3d_v2';

@@ -2,9 +2,39 @@ import {
   AbilityTrackKey,
   ActiveSynergyCallout,
   BossStanceId,
+  RunGradeSummary,
+  STYLE_RANK_ORDER,
+  StyleRank,
   SynergyKind,
   TrialId,
 } from './types';
+
+interface StyleTierDef {
+  rank: StyleRank;
+  minScore: number;
+  multiplier: number;
+  decayPerSec: number;
+}
+
+const STYLE_TIERS: StyleTierDef[] = [
+  { rank: 'D', minScore: 0, multiplier: 1.0, decayPerSec: 3.0 },
+  { rank: 'C', minScore: 100, multiplier: 1.15, decayPerSec: 5.5 },
+  { rank: 'B', minScore: 220, multiplier: 1.35, decayPerSec: 8.5 },
+  { rank: 'A', minScore: 370, multiplier: 1.6, decayPerSec: 12.5 },
+  { rank: 'S', minScore: 540, multiplier: 1.9, decayPerSec: 17.5 },
+  { rank: 'SS', minScore: 730, multiplier: 2.2, decayPerSec: 23.0 },
+  { rank: '88X', minScore: 920, multiplier: 2.5, decayPerSec: 28.0 },
+];
+
+function scoreToRank(val0to100: number): StyleRank {
+  if (val0to100 >= 94) return '88X';
+  if (val0to100 >= 84) return 'SS';
+  if (val0to100 >= 72) return 'S';
+  if (val0to100 >= 58) return 'A';
+  if (val0to100 >= 44) return 'B';
+  if (val0to100 >= 28) return 'C';
+  return 'D';
+}
 
 export interface BossStanceMeta {
   id: BossStanceId;
@@ -83,6 +113,14 @@ export class SpireDirector {
   private activeSynergy: ActiveSynergyCallout | null = null;
   private synergyBannerTimer = 0;
 
+  // Live Style Rank meter (0..1120 -> D..88X)
+  private styleMeter = 0;
+  private peakStyleMeter = 0;
+  private styleGraceTimer = 0;
+  private flowAccum = 0;
+  private flowTime = 0;
+  private hitsTaken = 0;
+
   // Rolling ability usage telemetry for Warden/Boss adaptation
   private abilityCounts: Record<AbilityTrackKey, number> = {
     dash: 0,
@@ -101,6 +139,12 @@ export class SpireDirector {
     this.thermalSiphonCount = 0;
     this.activeSynergy = null;
     this.synergyBannerTimer = 0;
+    this.styleMeter = 0;
+    this.peakStyleMeter = 0;
+    this.styleGraceTimer = 0;
+    this.flowAccum = 0;
+    this.flowTime = 0;
+    this.hitsTaken = 0;
     this.abilityCounts = {
       dash: 0,
       slam: 0,
@@ -139,6 +183,17 @@ export class SpireDirector {
 
     const targetFlow = Math.max(8, Math.min(100, baseline + speedContrib + comboContrib + cleanPlayContrib));
     this.flowScore += (targetFlow - this.flowScore) * Math.min(1, dt * 1.6);
+    this.flowAccum += this.flowScore * dt;
+    this.flowTime += dt;
+
+    // Style meter graceful decay when player pauses stylish actions
+    if (this.styleGraceTimer > 0) {
+      this.styleGraceTimer -= dt;
+    } else if (this.styleMeter > 0) {
+      const tier = this.getCurrentStyleTier();
+      const feverHold = feverActive ? 0.55 : 1.0;
+      this.styleMeter = Math.max(0, this.styleMeter - tier.decayPerSec * feverHold * dt);
+    }
 
     // Gently decay ability counts so adaptation stays responsive to current playstyle
     const decay = Math.pow(0.96, dt);
@@ -149,13 +204,62 @@ export class SpireDirector {
     this.abilityCounts.wall_kick *= decay;
   }
 
+  public addStylePoints(points: number): StyleRank {
+    const prevRank = this.getStyleRank();
+    this.styleMeter = Math.min(1120, this.styleMeter + points);
+    this.peakStyleMeter = Math.max(this.peakStyleMeter, this.styleMeter);
+    this.styleGraceTimer = Math.max(this.styleGraceTimer, 2.35);
+    const nextRank = this.getStyleRank();
+    return nextRank !== prevRank ? nextRank : prevRank;
+  }
+
+  private getCurrentStyleTier(): StyleTierDef {
+    for (let i = STYLE_TIERS.length - 1; i >= 0; i--) {
+      if (this.styleMeter >= STYLE_TIERS[i].minScore) {
+        return STYLE_TIERS[i];
+      }
+    }
+    return STYLE_TIERS[0];
+  }
+
+  public getStyleRank(): StyleRank {
+    return this.getCurrentStyleTier().rank;
+  }
+
+  public getPeakStyleRank(): StyleRank {
+    for (let i = STYLE_TIERS.length - 1; i >= 0; i--) {
+      if (this.peakStyleMeter >= STYLE_TIERS[i].minScore) {
+        return STYLE_TIERS[i].rank;
+      }
+    }
+    return 'D';
+  }
+
+  public getStyleMultiplier(): number {
+    return this.getCurrentStyleTier().multiplier;
+  }
+
+  public getStyleProgressPct(): number {
+    const idx = STYLE_TIERS.findIndex((t) => t.rank === this.getCurrentStyleTier().rank);
+    const curr = STYLE_TIERS[idx];
+    const next = STYLE_TIERS[idx + 1];
+    if (!next) {
+      return Math.min(100, Math.round(((this.styleMeter - curr.minScore) / 200) * 100));
+    }
+    const span = Math.max(1, next.minScore - curr.minScore);
+    return Math.max(0, Math.min(100, Math.round(((this.styleMeter - curr.minScore) / span) * 100)));
+  }
+
   public recordPlayerHit(): void {
     this.timeSinceHit = 0;
+    this.hitsTaken += 1;
     this.flowScore = Math.max(10, this.flowScore - 24);
+    this.styleMeter = Math.max(0, this.styleMeter - 190);
   }
 
   public recordEnemyCrushed(isBoss: boolean): void {
     this.flowScore = Math.min(100, this.flowScore + (isBoss ? 22 : 9));
+    this.addStylePoints(isBoss ? 140 : 58);
   }
 
   public recordAbilityUse(ability: AbilityTrackKey, currentTime: number): void {
@@ -181,6 +285,69 @@ export class SpireDirector {
 
   public getActiveSynergy(): ActiveSynergyCallout | null {
     return this.activeSynergy;
+  }
+
+  public computeRunGrade(params: {
+    won: boolean;
+    floor: number;
+    startFloor: number;
+    elapsedSeconds: number;
+    enemiesCrushed: number;
+    wardensSlain: number;
+    parriesLanded: number;
+    grazeCount: number;
+    maxCombo: number;
+  }): RunGradeSummary {
+    const floorsClimbed = Math.max(1, params.floor - params.startFloor + 1);
+    const floorsPerMin = floorsClimbed / Math.max(0.2, params.elapsedSeconds / 60);
+    const speedScore = Math.min(100, floorsPerMin * 4.2 + (params.won ? 18 : 0));
+
+    const peakRank = this.getPeakStyleRank();
+    const peakIdx = STYLE_RANK_ORDER.indexOf(peakRank);
+    const styleScore = Math.min(
+      100,
+      peakIdx * 14 + Math.min(18, params.maxCombo * 1.4) + params.parriesLanded * 8 + params.grazeCount * 4
+    );
+
+    const avgFlow = this.flowTime > 0.5 ? this.flowAccum / this.flowTime : this.flowScore;
+    const flowMetric = Math.min(100, avgFlow * 1.12);
+
+    const execScore = Math.max(
+      12,
+      Math.min(
+        100,
+        (params.won ? 46 : Math.min(34, floorsClimbed * 0.5)) +
+          params.enemiesCrushed * 3.5 +
+          params.wardensSlain * 14 +
+          params.parriesLanded * 10 -
+          this.hitsTaken * 7
+      )
+    );
+
+    const overallVal = speedScore * 0.25 + styleScore * 0.3 + flowMetric * 0.22 + execScore * 0.23;
+    const overall = scoreToRank(overallVal);
+
+    const headlines: Record<StyleRank, string> = {
+      '88X': 'Ascendant 88X Perfection — Unmatched Spire Mastery',
+      SS: 'Sovereign Virtuoso — Blistering Flow & Precision',
+      S: 'Radiant Climber — Commanded the Spire with Style',
+      A: 'Sharp Ascent — Strong Combos & Kinetic Control',
+      B: 'Steady Climb — Chain Synergies & Parries to Soar',
+      C: 'Rising Challenger — Master Air Chains & Auto-Lock Dash',
+      D: 'First Spark — Harness Double-Jumps & Solar Parry',
+    };
+
+    return {
+      overall,
+      speedGrade: scoreToRank(speedScore),
+      styleGrade: scoreToRank(styleScore),
+      flowGrade: scoreToRank(flowMetric),
+      executionGrade: scoreToRank(execScore),
+      peakStyleRank: peakRank,
+      parriesLanded: params.parriesLanded,
+      grazeCount: params.grazeCount,
+      headline: headlines[overall],
+    };
   }
 
   /**
