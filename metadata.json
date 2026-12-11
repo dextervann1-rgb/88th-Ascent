@@ -1,0 +1,6 @@
+{
+  "name": "Amber Ascent",
+  "description": "A vertical kingdom-builder roguelite. Climb the dark obsidian tower, claim five rising districts with real gameplay powers, and kindle the Ember Throne.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

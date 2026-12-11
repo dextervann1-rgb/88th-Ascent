@@ -1,0 +1,1282 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Award,
+  Camera,
+  Check,
+  Compass,
+  Crown,
+  Download,
+  Flame,
+  Globe,
+  Hammer,
+  Infinity as InfinityIcon,
+  Layers,
+  Lock,
+  Music,
+  Play,
+  RotateCcw,
+  ScrollText,
+  Shield,
+  Skull,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Wind,
+  X,
+} from 'lucide-react';
+import {
+  APP_ICON_URL,
+  CAMPAIGN_ZONES,
+  CameraPreset,
+  CONTRACTS,
+  GameMode,
+  HudSnapshot,
+  META_UPGRADES,
+  ProfileState,
+  REALMS,
+  RELICS,
+  RealmId,
+  RelicId,
+  TrialId,
+  TRIALS,
+  UpgradeId,
+} from '../game/types';
+import { getUpgradeCost } from '../game/storage';
+import { TitleLockup } from './TitleLockup';
+
+interface GameOverlaysProps {
+  hud: HudSnapshot;
+  profile: ProfileState;
+  muted: boolean;
+  musicEnabled: boolean;
+  onStartRun: (mode: GameMode, trial: TrialId) => void;
+  onContinueEndless: () => void;
+  onResume: () => void;
+  onRestart: () => void;
+  onReturnToTitle: () => void;
+  onSelectRelic: (id: RelicId) => void;
+  onSelectOrUnlockRealm: (realmId: RealmId) => void;
+  onPurchaseUpgrade: (id: UpgradeId) => void;
+  onCycleCamera: () => void;
+  onResetOrbit: () => void;
+  onCycleRealm: () => void;
+  onToggleMute: () => void;
+  onToggleMusic: () => void;
+}
+
+type TitleDrawer = 'none' | 'features' | 'realms' | 'forge' | 'contracts' | 'legal';
+
+const CAMERA_NAMES: Record<CameraPreset, string> = {
+  auto: 'Auto-View Director',
+  dynamic: 'Dynamic Follow',
+  classic: 'Classic Tower',
+  heroic: 'Heroic Low-Angle',
+  orbit360: '360° Auto-Orbit',
+};
+
+const FEATURE_HIGHLIGHTS = [
+  {
+    icon: Compass,
+    accent: '#38BDF8',
+    title: 'Intelligent Auto-View 3D Camera',
+    body: 'Automatically rotates, tilts, and zooms to the best tactical viewing angle—framing upcoming ledges, Wall-Kick vistas, Magma warnings, and dual-focus Boss battles seamlessly.',
+  },
+  {
+    icon: Wind,
+    accent: '#FF6B1A',
+    title: 'Sculpted 3D Arcade Joystick & Solar-Snap',
+    body: 'Tactile chrome-shaft arcade joystick with octagonal gate detents, non-linear precision steering, double-tap Solar Dash with 3D lock-on homing, and a 3D ground landing ring.',
+  },
+  {
+    icon: Sparkles,
+    accent: '#FDE047',
+    title: 'SpireDirector AI, Graze & Air Chains',
+    body: 'Real-time Flow Score (0–100) paces smart magma rubber-banding and Kinetic Synergies, while close-call Solar Grazes and Air Chains refund Dash cooldown and escalate Fury.',
+  },
+  {
+    icon: Skull,
+    accent: '#FB7185',
+    title: 'Predictive Wardens & Floor 88 Sovereign',
+    body: 'Spire Wardens aim along your predicted trajectory and shift into adaptive counter-stances against your most-used ability—culminating in a 3-phase Final Boss on Floor 88.',
+  },
+  {
+    icon: Layers,
+    accent: '#A855F7',
+    title: '8 Eleven-Floor Campaign Zones (F1–F88)',
+    body: 'Climb 88 floors across 8 distinct zones with live physics mutators: Thermal Updrafts, Curved Polarity waves, Eclipse Shroud, and Low-Gravity Core.',
+  },
+  {
+    icon: Globe,
+    accent: '#10B981',
+    title: '5 Switchable 3D Realms, Relics & Trials',
+    body: 'Switch worlds live across 5 PBR realms, draft 10 mythic relics, challenge Standard, Solar Blitz (1.35x), or Iron Sovereign (1.75x) Trials, and forge permanent upgrades.',
+  },
+];
+
+function formatTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function AppIconImage({ sizeClass }: { sizeClass: string }) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div
+        className={`${sizeClass} flex items-center justify-center rounded-2xl border border-[#FBBF24]/45 bg-gradient-to-br from-[#2a150a] via-[#120906] to-[#0a1324] font-display font-bold text-[#FDE047] shadow-lg`}
+      >
+        88
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={APP_ICON_URL}
+      alt="Eighty 8th Ascent official app icon"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`${sizeClass} rounded-2xl border border-[#FBBF24]/45 object-cover shadow-xl`}
+    />
+  );
+}
+
+export const GameOverlays: React.FC<GameOverlaysProps> = ({
+  hud,
+  profile,
+  muted,
+  musicEnabled,
+  onStartRun,
+  onContinueEndless,
+  onResume,
+  onRestart,
+  onReturnToTitle,
+  onSelectRelic,
+  onSelectOrUnlockRealm,
+  onPurchaseUpgrade,
+  onCycleCamera,
+  onResetOrbit,
+  onCycleRealm,
+  onToggleMute,
+  onToggleMusic,
+}) => {
+  const [selectedMode, setSelectedMode] = useState<GameMode>('campaign');
+  const [selectedTrial, setSelectedTrial] = useState<TrialId>('standard');
+  const [drawer, setDrawer] = useState<TitleDrawer>('none');
+
+  // Close drawer on Escape
+  useEffect(() => {
+    if (drawer === 'none') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        setDrawer('none');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
+
+  const activeRealm = REALMS.find((r) => r.id === profile.selectedRealm) ?? REALMS[0];
+
+  const canAffordAnyUpgrade = META_UPGRADES.some((u) => {
+    const lvl = profile.upgrades[u.id] ?? 0;
+    return lvl < u.maxLevel && profile.treasuryEmbers >= getUpgradeCost(u.id, lvl);
+  });
+
+  // ---------------------------------------------------------------------------
+  // SHARED MODAL RENDERER FOR FEATURES / LEGAL (Accessible from Title & Pause)
+  // ---------------------------------------------------------------------------
+  const renderSharedDrawer = () => {
+    if (drawer === 'features') {
+      return (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="animate-modal-enter flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0e0907] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+              <div className="flex items-center gap-3.5">
+                <AppIconImage sizeClass="h-12 w-12 shrink-0" />
+                <div>
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-[#FAF5EE]">
+                    Eighty 8th Ascent · Features & Capabilities
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#FAF5EE]/60">
+                    Next-level 3D HD vertical roguelite crafted for Vann Family Ventures LLC
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDrawer('none')}
+                aria-label="Close features screen"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 text-[#FAF5EE]/75 hover:border-white/30 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 flex flex-col gap-5">
+              {/* Official App Icon Showcase Banner */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-xl border border-white/12 bg-[#160f0c] p-4">
+                <div className="flex items-center gap-4">
+                  <AppIconImage sizeClass="h-20 w-20 shrink-0" />
+                  <div>
+                    <div className="font-display text-base font-bold text-[#FAF5EE]">
+                      Official Eighty 8th Ascent App Icon
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[#FAF5EE]/70 max-w-md">
+                      Sculpted volcanic obsidian spire crowned by the radiant golden 88 emblem, wired directly as the browser & home-screen icon.
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={APP_ICON_URL}
+                  download="eighty-8th-ascent-icon.jpg"
+                  className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#FBBF24]/45 bg-[#29170a] px-4 text-xs font-semibold text-[#FDE047] transition-colors hover:bg-[#3a200e] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Save Icon</span>
+                </a>
+              </div>
+
+              {/* 6-Card Feature Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {FEATURE_HIGHLIGHTS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.title}
+                      className="rounded-xl border border-white/10 bg-[#150e0b] p-4"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Icon className="h-4 w-4 shrink-0" style={{ color: item.accent }} />
+                        <h3 className="font-display text-sm font-bold text-[#FAF5EE]">
+                          {item.title}
+                        </h3>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-[#FAF5EE]/70">
+                        {item.body}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Action Footer Inside Features Screen */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-white/10 pt-4">
+                <span className="text-[11px] text-[#FAF5EE]/50">
+                  © 2026 Vann Family Ventures LLC. All rights reserved.
+                </span>
+                <div className="flex items-center gap-2">
+                  {hud.phase === 'title' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setDrawer('realms')}
+                        className="h-9 rounded-lg border border-white/15 bg-[#160f0c] px-3 text-xs font-semibold text-[#FAF5EE] hover:border-white/30 cursor-pointer"
+                      >
+                        Explore Realms
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawer('none');
+                          onStartRun(selectedMode, selectedTrial);
+                        }}
+                        className="h-9 rounded-lg bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-4 text-xs font-bold text-white hover:brightness-110 cursor-pointer"
+                      >
+                        Play Now
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (drawer === 'legal') {
+      return (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="animate-modal-enter w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+              <div className="flex items-center gap-2.5">
+                <Shield className="h-4 w-4 text-[#FBBF24]" />
+                <h2 className="font-display text-lg font-bold text-[#FAF5EE]">
+                  Legal Notice & Terms
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawer('none')}
+                aria-label="Close legal notice"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 text-[#FAF5EE]/75 hover:border-white/30 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-3 text-xs leading-relaxed text-[#FAF5EE]/75">
+              <p className="font-semibold text-[#FAF5EE]">
+                © 2026 Vann Family Ventures LLC. All rights reserved.
+              </p>
+              <p>
+                <strong>Eighty 8th Ascent</strong>, including its visual design, 3D realm architecture, emblem iconography, procedural sound synthesis, and interactive game systems, is proprietary intellectual property of <strong>Vann Family Ventures LLC</strong>.
+              </p>
+              <p>
+                <strong>Privacy & Data Storage:</strong> Game progress, Royal Treasury Embers, unlocked 3D realms, Kingdom Forge upgrades, and Bounty records are stored locally in your browser via localStorage. No personal data is sold or transmitted to third parties.
+              </p>
+              <p>
+                <strong>Use License:</strong> Provided for personal, non-commercial entertainment. Unauthorized redistribution, reverse engineering, or commercial repackaging without written consent from Vann Family Ventures LLC is prohibited.
+              </p>
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setDrawer('none')}
+                className="h-9 rounded-lg border border-white/15 bg-[#160f0c] px-4 text-xs font-semibold text-[#FAF5EE] hover:border-white/35 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  // ---------------------------------------------------------------------------
+  // 1. TITLE SCREEN OVER LIVE 360°-DRAGGABLE 3D ROTATING SPIRE
+  // ---------------------------------------------------------------------------
+  if (hud.phase === 'title') {
+    return (
+      <div className="fixed inset-0 z-30 flex flex-col justify-between pointer-events-none select-none">
+        {/* Directional scrim so live 3D tower shines cleanly on the right & stays draggable */}
+        <div
+          className="absolute inset-0 -z-10"
+          style={{
+            background:
+              'linear-gradient(96deg, rgba(8,5,4,0.92) 0%, rgba(8,5,4,0.68) 42%, rgba(8,5,4,0.14) 74%, rgba(8,5,4,0) 100%)',
+          }}
+        />
+
+        {/* Top Bar: Quiet Realm, Treasury & Sound Controls */}
+        <div className="flex items-center justify-between px-5 pt-4 sm:px-8 sm:pt-5">
+          <div className="text-xs sm:text-sm text-[#FAF5EE]/75 font-medium">
+            <span>{activeRealm.name}</span>
+            <span className="mx-2 text-white/25">·</span>
+            <span className="font-mono-num text-[#FDE047]">
+              {profile.treasuryEmbers} Treasury Embers
+            </span>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onResetOrbit}
+              title="Reset 360° Spire Camera"
+              className="hidden sm:flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-[#0d0806]/90 px-3 text-xs font-medium text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
+            >
+              <Compass className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>360° Drag Ready</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              title={musicEnabled ? 'Disable Spire music pulse' : 'Enable Spire music pulse'}
+              aria-label={musicEnabled ? 'Disable Spire music pulse' : 'Enable Spire music pulse'}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-[#0d0806]/90 transition-colors hover:border-white/35 cursor-pointer ${
+                musicEnabled && !muted
+                  ? 'border-[#FBBF24]/40 text-[#FDE047]'
+                  : 'border-white/15 text-[#FAF5EE]/45'
+              }`}
+            >
+              <Music className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#0d0806]/90 text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Main Left Hero Stage */}
+        <div className="flex-1 flex items-center px-5 sm:px-8 md:px-14">
+          <div className="pointer-events-auto w-full max-w-[490px] flex flex-col gap-4">
+            {/* Official App Icon + Bespoke SVG Wordmark */}
+            <div className="flex items-center gap-3.5">
+              <AppIconImage sizeClass="h-16 w-16 sm:h-20 sm:w-20 shrink-0" />
+              <TitleLockup className="w-[240px] sm:w-[345px] h-auto" />
+            </div>
+
+            <p className="text-sm sm:text-base leading-relaxed text-[#FAF5EE]/80 max-w-[440px]">
+              Climb 88 floors across 8 mutator zones powered by SpireDirector pacing, adaptive predictive Wardens, kinetic synergies, and the Floor 88 Sovereign boss.
+            </p>
+
+            {/* Quiet Unboxed Personal Stats */}
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-mono-num text-[#FAF5EE]/70">
+              <span>Best {profile.bestScore.toLocaleString()}</span>
+              <span className="text-white/25">·</span>
+              <span>Highest Floor {profile.highestFloor}</span>
+              <span className="text-white/25">·</span>
+              <span>Crowns {profile.victories}</span>
+            </div>
+
+            {/* Mode Selector */}
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/12 bg-[#0d0806]/92 p-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedMode('campaign')}
+                className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  selectedMode === 'campaign'
+                    ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
+                    : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
+                }`}
+              >
+                <Crown className="h-4 w-4" />
+                <span>Campaign</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedMode('endless')}
+                className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  selectedMode === 'endless'
+                    ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
+                    : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
+                }`}
+              >
+                <InfinityIcon className="h-4 w-4" />
+                <span>Endless Spire</span>
+              </button>
+            </div>
+
+            {/* Strategic Ascent Trial Selector */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
+              {TRIALS.map((trialDef) => {
+                const active = selectedTrial === trialDef.id;
+                return (
+                  <button
+                    key={trialDef.id}
+                    type="button"
+                    onClick={() => setSelectedTrial(trialDef.id)}
+                    title={trialDef.tagline}
+                    className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#21130b] border border-white/25 text-[#FAF5EE]'
+                        : 'text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
+                    }`}
+                  >
+                    <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">
+                      {trialDef.name.replace(' Ascent', '')}
+                    </span>
+                    <span
+                      className="font-mono-num text-[10px]"
+                      style={{ color: active ? trialDef.accentHex : 'rgba(250,245,238,0.45)' }}
+                    >
+                      {trialDef.rewardLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary CTA */}
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => onStartRun(selectedMode, selectedTrial)}
+                className="flex h-13 w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-6 text-base font-bold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] cursor-pointer"
+              >
+                <Play className="h-5 w-5 fill-current" />
+                <span>
+                  {selectedMode === 'campaign' ? 'Start Campaign Climb' : 'Enter Endless Spire'}
+                </span>
+              </button>
+
+              {/* Secondary Functional Panels: Features, Realms, Forge, Bounties */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDrawer('features')}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#0c1822]/92 px-2.5 text-xs sm:text-sm font-semibold text-[#BAE6FD] transition-colors hover:border-[#38BDF8]/70 hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="h-4 w-4 text-[#38BDF8]" />
+                  <span>Features</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDrawer('realms')}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  <Globe className="h-4 w-4" style={{ color: activeRealm.accentHex }} />
+                  <span>Realms</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDrawer('forge')}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-[#FDE047]/45 hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  <Hammer className="h-4 w-4 text-[#FBBF24]" />
+                  <span>Forge</span>
+                  {canAffordAnyUpgrade && (
+                    <span className="font-mono-num text-[11px] font-bold text-[#FDE047]">+</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDrawer('contracts')}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  <ScrollText className="h-4 w-4 text-[#38BDF8]" />
+                  <span>
+                    Bounties{' '}
+                    <span className="font-mono-num text-[11px] text-[#FAF5EE]/55">
+                      {profile.completedContracts.length}/{CONTRACTS.length}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Bar: Controls Hint + Vann Family Ventures LLC Legal Footer */}
+        <footer className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-white/10 bg-[#080504]/85 px-5 py-3 sm:px-8 text-[11px] text-[#FAF5EE]/55">
+          <div className="truncate">
+            A/D Move · Space Double Jump · S Air Slam · Shift 360° Dash · Q Nova · C Chrono · Drag 3D Spire to Orbit 360°
+          </div>
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0 text-[#FAF5EE]/70">
+            <span>© 2026 Vann Family Ventures LLC. All rights reserved.</span>
+            <span aria-hidden="true" className="text-white/25">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={() => setDrawer('legal')}
+              className="underline decoration-white/30 underline-offset-2 transition-colors hover:text-[#FDE047] cursor-pointer"
+            >
+              Legal & Terms
+            </button>
+          </div>
+        </footer>
+
+        {/* Shared Features & Legal Modals */}
+        {renderSharedDrawer()}
+
+        {/* ------------------------------------------------------------------- */}
+        {/* TITLE DRAWER MODALS: REALMS / KINGDOM FORGE / CONTRACTS             */}
+        {/* ------------------------------------------------------------------- */}
+        {(drawer === 'realms' || drawer === 'forge' || drawer === 'contracts') && (
+          <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
+            <div className="animate-modal-enter flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0e0907] shadow-2xl">
+              {/* Header */}
+              <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+                <div>
+                  <h2 className="font-display text-lg sm:text-xl font-bold text-[#FAF5EE]">
+                    {drawer === 'realms'
+                      ? 'Select 3D Realm'
+                      : drawer === 'forge'
+                        ? 'Kingdom Forge Armory'
+                        : 'Royal Bounties & Mastery'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#FAF5EE]/60">
+                    {drawer === 'realms'
+                      ? 'Transform the 3D tower architecture, lighting, and atmosphere instantly.'
+                      : drawer === 'forge'
+                        ? 'Permanent upgrades carry across every Campaign and Endless ascent.'
+                        : 'Complete run milestones to earn bonus Treasury Embers.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 text-sm font-mono-num font-semibold text-[#FDE047]">
+                    <Flame className="h-4 w-4 text-[#FF6B1A]" />
+                    <span>{profile.treasuryEmbers}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDrawer('none')}
+                    aria-label="Close panel"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 text-[#FAF5EE]/75 hover:border-white/30 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Content */}
+              <div className="overflow-y-auto p-5">
+                {drawer === 'realms' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {REALMS.map((realm) => {
+                      const unlocked = profile.unlockedRealms.includes(realm.id);
+                      const isSelected = profile.selectedRealm === realm.id;
+                      const canAfford = profile.treasuryEmbers >= realm.unlockCost;
+
+                      return (
+                        <div
+                          key={realm.id}
+                          className="flex flex-col justify-between overflow-hidden rounded-xl border bg-[#150e0b] p-4 transition-colors"
+                          style={{
+                            borderColor: isSelected
+                              ? realm.accentHex
+                              : 'rgba(255,255,255,0.1)',
+                          }}
+                        >
+                          <div>
+                            <div
+                              className="mb-3 h-10 w-full rounded-lg border border-white/10"
+                              style={{
+                                background: `linear-gradient(120deg, ${realm.stoneBase} 0%, ${realm.accentHex}55 55%, ${realm.secondaryHex}66 100%)`,
+                              }}
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="font-display text-base font-bold text-[#FAF5EE]">
+                                {realm.name}
+                              </h3>
+                              {isSelected && (
+                                <span
+                                  className="text-xs font-semibold"
+                                  style={{ color: realm.accentHex }}
+                                >
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs leading-relaxed text-[#FAF5EE]/65">
+                              {realm.tagline}
+                            </p>
+                          </div>
+
+                          <div className="mt-4">
+                            {unlocked ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectOrUnlockRealm(realm.id)}
+                                disabled={isSelected}
+                                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/5 text-xs font-semibold text-[#FAF5EE] transition-colors hover:bg-white/12 disabled:opacity-50 cursor-pointer"
+                              >
+                                {isSelected ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>Equipped</span>
+                                  </>
+                                ) : (
+                                  <span>Preview & Equip</span>
+                                )}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onSelectOrUnlockRealm(realm.id)}
+                                disabled={!canAfford}
+                                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2a190d] border border-[#FF6B1A]/45 text-xs font-semibold text-[#FDE047] transition-colors hover:bg-[#3b2210] disabled:opacity-45 cursor-pointer"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                <span className="font-mono-num">
+                                  Unlock · {realm.unlockCost} Embers
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {drawer === 'forge' && (
+                  <div className="flex flex-col gap-3">
+                    {META_UPGRADES.map((upg) => {
+                      const lvl = profile.upgrades[upg.id] ?? 0;
+                      const maxed = lvl >= upg.maxLevel;
+                      const cost = getUpgradeCost(upg.id, lvl);
+                      const canAfford = profile.treasuryEmbers >= cost;
+
+                      return (
+                        <div
+                          key={upg.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#150e0b] p-4"
+                        >
+                          <div className="flex-1">
+                            <div className="flex items-center gap-3">
+                              <h3 className="font-display text-sm sm:text-base font-bold text-[#FAF5EE]">
+                                {upg.name}
+                              </h3>
+                              <span className="font-mono-num text-xs text-[#FDE047]">
+                                {upg.effectPerLevel}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-[#FAF5EE]/65">{upg.description}</p>
+                            <div className="mt-2.5 flex items-center gap-1.5">
+                              {Array.from({ length: upg.maxLevel }).map((_, i) => (
+                                <span
+                                  key={i}
+                                  className="h-1.5 w-8 rounded-full"
+                                  style={{
+                                    backgroundColor:
+                                      i < lvl ? '#FF6B1A' : 'rgba(255,255,255,0.14)',
+                                  }}
+                                />
+                              ))}
+                              <span className="ml-1.5 font-mono-num text-[11px] text-[#FAF5EE]/55">
+                                Lv {lvl}/{upg.maxLevel}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onPurchaseUpgrade(upg.id)}
+                            disabled={maxed || !canAfford}
+                            className="flex h-10 min-w-[132px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
+                            style={{
+                              borderColor: maxed
+                                ? 'rgba(52,211,153,0.4)'
+                                : canAfford
+                                  ? 'rgba(255,107,26,0.65)'
+                                  : 'rgba(255,255,255,0.12)',
+                              backgroundColor: maxed
+                                ? '#0c2419'
+                                : canAfford
+                                  ? '#2c160a'
+                                  : '#1a120f',
+                              color: maxed ? '#34D399' : '#FDE047',
+                            }}
+                          >
+                            {maxed ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Max Forged</span>
+                              </>
+                            ) : (
+                              <>
+                                <Hammer className="h-3.5 w-3.5" />
+                                <span className="font-mono-num">{cost} Embers</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {drawer === 'contracts' && (
+                  <div className="flex flex-col gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="rounded-xl border border-white/10 bg-[#150e0b] p-3">
+                        <div className="text-[11px] text-[#FAF5EE]/55">Total Runs</div>
+                        <div className="mt-1 font-mono-num text-lg font-bold text-[#FAF5EE]">
+                          {profile.totalRuns}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#150e0b] p-3">
+                        <div className="text-[11px] text-[#FAF5EE]/55">Enemies Crushed</div>
+                        <div className="mt-1 font-mono-num text-lg font-bold text-[#FAF5EE]">
+                          {profile.totalWispsCrushed}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#150e0b] p-3">
+                        <div className="text-[11px] text-[#FAF5EE]/55">Wardens Slain</div>
+                        <div className="mt-1 font-mono-num text-lg font-bold text-[#FB7185]">
+                          {profile.totalWardensSlain ?? 0}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#150e0b] p-3">
+                        <div className="text-[11px] text-[#FAF5EE]/55">Crowns Won</div>
+                        <div className="mt-1 font-mono-num text-lg font-bold text-[#FF6B1A]">
+                          {profile.victories}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {CONTRACTS.map((contract) => {
+                        const done = profile.completedContracts.includes(contract.id);
+                        return (
+                          <div
+                            key={contract.id}
+                            className="flex items-start justify-between gap-3 rounded-xl border bg-[#150e0b] p-3.5"
+                            style={{
+                              borderColor: done
+                                ? 'rgba(52,211,153,0.4)'
+                                : 'rgba(255,255,255,0.1)',
+                            }}
+                          >
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-display text-sm font-bold text-[#FAF5EE]">
+                                  {contract.title}
+                                </span>
+                                {done && <Check className="h-3.5 w-3.5 text-[#34D399]" />}
+                              </div>
+                              <p className="mt-1 text-xs text-[#FAF5EE]/65">
+                                {contract.description}
+                              </p>
+                            </div>
+                            <span
+                              className="shrink-0 font-mono-num text-xs font-semibold"
+                              style={{ color: done ? '#34D399' : '#FDE047' }}
+                            >
+                              {done ? 'Claimed' : `+${contract.rewardEmbers}`}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. MID-RUN ROGUELITE RELIC DRAFT MODAL
+  // ---------------------------------------------------------------------------
+  if (hud.phase === 'relic_draft') {
+    return (
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 select-none">
+        <div className="animate-modal-enter w-full max-w-3xl rounded-2xl border border-white/15 bg-[#0e0907] p-5 sm:p-7 shadow-2xl">
+          <div className="text-center">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FDE047]">
+              <Sparkles className="h-4 w-4" />
+              <span>Relic Shrine Awakened</span>
+            </div>
+            <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#FAF5EE]">
+              Forge a Relic into Your Ascent
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm text-[#FAF5EE]/65">
+              Click a relic or press 1, 2, or 3 to bind its power and resume climbing.
+            </p>
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {hud.draftChoices.map((relic, index) => (
+              <button
+                key={relic.id}
+                type="button"
+                onClick={() => onSelectRelic(relic.id)}
+                className="group flex flex-col justify-between overflow-hidden rounded-xl border border-white/12 bg-[#160f0c] p-4 text-left transition-all hover:-translate-y-0.5 hover:border-white/35 cursor-pointer"
+                style={{ borderTopColor: relic.accentHex, borderTopWidth: '3px' }}
+              >
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold" style={{ color: relic.accentHex }}>
+                      {relic.rarity}
+                    </span>
+                    <span className="font-mono-num text-[#FAF5EE]/45">[{index + 1}]</span>
+                  </div>
+                  <h3 className="mt-2 font-display text-lg font-bold text-[#FAF5EE] group-hover:text-white">
+                    {relic.name}
+                  </h3>
+                  <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#FAF5EE]/75">
+                    {relic.summary}
+                  </p>
+                </div>
+
+                <div className="mt-5 flex h-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-xs font-semibold text-[#FAF5EE] transition-colors group-hover:bg-white/12">
+                  Bind Relic
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. PAUSE MODAL
+  // ---------------------------------------------------------------------------
+  if (hud.phase === 'paused') {
+    const boundRelics = hud.activeRelics
+      .map((id) => RELICS.find((r) => r.id === id))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+    return (
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 select-none">
+        <div className="animate-modal-enter w-full max-w-md rounded-2xl border border-white/15 bg-[#0e0907] p-6 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-[#FAF5EE]">Climb Paused</h2>
+              <p className="mt-0.5 text-xs text-[#FAF5EE]/60">
+                F{hud.floor} · Z{hud.zoneIndex} {hud.zoneName} · Flow {Math.round(hud.flowScore)} · {formatTime(hud.elapsedSeconds)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onResume}
+              aria-label="Resume climb"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 text-[#FAF5EE]/75 hover:border-white/30 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-5 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={onResume}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] text-sm font-bold text-white hover:brightness-110 cursor-pointer"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>Resume Climb</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onCycleCamera}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] px-3 text-xs font-medium text-[#FAF5EE] hover:border-white/30 cursor-pointer"
+              >
+                <Camera className="h-3.5 w-3.5 text-[#FAF5EE]/70" />
+                <span>{CAMERA_NAMES[hud.cameraPreset]}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onCycleRealm}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] px-3 text-xs font-medium text-[#FAF5EE] hover:border-white/30 cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" style={{ color: activeRealm.accentHex }} />
+                <span className="truncate">{activeRealm.name}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDrawer('features')}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#38BDF8]/30 bg-[#0d1a24] text-xs font-medium text-[#BAE6FD] hover:border-[#38BDF8]/60 cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <span>Features</span>
+              </button>
+              <button
+                type="button"
+                onClick={onResetOrbit}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] text-xs font-medium text-[#FAF5EE]/85 hover:border-white/30 cursor-pointer"
+              >
+                <Compass className="h-3.5 w-3.5 text-[#FDE047]" />
+                <span>Reset 360° Cam</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] text-xs font-medium text-[#FAF5EE]/85 hover:border-white/30 cursor-pointer"
+              >
+                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                <span>{muted ? 'Muted' : 'Sound'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRestart}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] text-xs font-medium text-[#FAF5EE]/85 hover:border-white/30 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Restart</span>
+              </button>
+              <button
+                type="button"
+                onClick={onReturnToTitle}
+                className="flex h-10 items-center justify-center rounded-xl border border-white/12 bg-[#160f0c] text-xs font-medium text-[#FAF5EE]/85 hover:border-white/30 cursor-pointer"
+              >
+                Title
+              </button>
+            </div>
+          </div>
+
+          {boundRelics.length > 0 && (
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="text-xs font-semibold text-[#FAF5EE]/70">Bound Relics</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {boundRelics.map((relic) => (
+                  <div
+                    key={relic.id}
+                    className="rounded-lg border border-white/10 bg-[#160f0c] px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="font-semibold" style={{ color: relic.accentHex }}>
+                      {relic.name}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-4 border-t border-white/10 pt-3.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#FAF5EE]/70">
+              <span>88-Floor Campaign Zones</span>
+              <span className="font-mono-num text-[11px] text-[#7DD3FC]">
+                {hud.zoneMutatorLabel}
+              </span>
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-[#FAF5EE]/60">
+              {CAMPAIGN_ZONES.map((z) => {
+                const isCurrent = hud.zoneIndex === z.zone;
+                const reached = hud.floor >= z.floorStart;
+                return (
+                  <div
+                    key={z.zone}
+                    className={`flex items-center justify-between gap-1 truncate ${
+                      isCurrent ? 'font-semibold text-[#FAF5EE]' : ''
+                    }`}
+                  >
+                    <span
+                      className="truncate"
+                      style={{ color: reached ? z.accentColor : undefined }}
+                    >
+                      Z{z.zone} {z.name}
+                    </span>
+                    <span className="font-mono-num text-[10px] text-[#FAF5EE]/45 shrink-0">
+                      F{z.floorStart}-{z.floorEnd}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-4 border-t border-white/10 pt-3 flex items-center justify-between text-[11px] text-[#FAF5EE]/50">
+            <span>© 2026 Vann Family Ventures LLC</span>
+            <button
+              type="button"
+              onClick={() => setDrawer('legal')}
+              className="underline hover:text-[#FAF5EE] cursor-pointer"
+            >
+              Legal
+            </button>
+          </div>
+        </div>
+
+        {renderSharedDrawer()}
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. VICTORY MODAL (CAMPAIGN CROWN + ENDLESS SPIRE CONTINUATION)
+  // ---------------------------------------------------------------------------
+  if (hud.phase === 'victory') {
+    return (
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4 select-none">
+        <div
+          className="animate-modal-enter w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-6 sm:p-7 shadow-2xl"
+          style={{ borderTopColor: '#FDE047', borderTopWidth: '3px' }}
+        >
+          <div className="text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#FDE047]/35 bg-[#29190b] text-[#FDE047]">
+              <Crown className="h-6 w-6" />
+            </div>
+            <h2 className="mt-3 font-display text-2xl sm:text-3xl font-bold text-[#FAF5EE]">
+              Sovereign Crown Claimed
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm text-[#FAF5EE]/70">
+              You vanquished The 88th Apex Sovereign on Floor 88 in {formatTime(hud.elapsedSeconds)}. Push beyond into the Endless Spire or bank your spoils.
+            </p>
+          </div>
+
+          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Score</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FDE047]">
+                {hud.score.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Embers</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FF6B1A]">
+                {hud.embers}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Crushed</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+                {hud.enemiesCrushed}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Wardens</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FB7185]">
+                {hud.wardensSlain}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-[#FDE047]/25 bg-[#1b1209] px-4 py-3 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[#FAF5EE]/80">Banked to Royal Treasury</span>
+              <span className="font-mono-num font-bold text-[#FDE047]">
+                +{hud.runBankedEmbers} Embers
+              </span>
+            </div>
+            {hud.newlyCompletedContracts.length > 0 && (
+              <div className="mt-2 border-t border-white/10 pt-2 flex flex-col gap-1">
+                {hud.newlyCompletedContracts.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between text-xs text-[#34D399]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Award className="h-3.5 w-3.5" />
+                      Bounty: {c.title}
+                    </span>
+                    <span className="font-mono-num">+{c.rewardEmbers}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={onContinueEndless}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] text-sm sm:text-base font-bold text-white hover:brightness-110 cursor-pointer"
+            >
+              <InfinityIcon className="h-5 w-5" />
+              <span>Continue into Endless Spire</span>
+            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={onRestart}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] text-xs sm:text-sm font-semibold text-[#FAF5EE] hover:border-white/30 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Play Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={onReturnToTitle}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#160f0c] text-xs sm:text-sm font-semibold text-[#FAF5EE] hover:border-white/30 cursor-pointer"
+              >
+                <Hammer className="h-4 w-4 text-[#FBBF24]" />
+                <span>Title & Forge</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 text-center text-[11px] text-[#FAF5EE]/45">
+            © 2026 Vann Family Ventures LLC · Eighty 8th Ascent
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. DEFEAT MODAL
+  // ---------------------------------------------------------------------------
+  if (hud.phase === 'defeat') {
+    return (
+      <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4 select-none">
+        <div
+          className="animate-modal-enter w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-6 sm:p-7 shadow-2xl"
+          style={{ borderTopColor: '#FB7185', borderTopWidth: '3px' }}
+        >
+          <div className="text-center">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#FAF5EE]">
+              Ascent Ended
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm text-[#FDA4AF]">
+              {hud.causeOfDefeat || 'Consumed by the volcanic ascent.'}
+            </p>
+          </div>
+
+          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Floor</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+                {hud.floor}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Score</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FDE047]">
+                {hud.score.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Best</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+                {profile.bestScore.toLocaleString()}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+              <div className="text-[11px] text-[#FAF5EE]/55">Embers</div>
+              <div className="mt-1 font-mono-num text-base font-bold text-[#FF6B1A]">
+                {hud.embers}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-white/12 bg-[#160f0c] px-4 py-3 text-xs sm:text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[#FAF5EE]/80">Banked to Royal Treasury</span>
+              <span className="font-mono-num font-bold text-[#FDE047]">
+                +{hud.runBankedEmbers} Embers
+              </span>
+            </div>
+            {hud.newlyCompletedContracts.length > 0 && (
+              <div className="mt-2 border-t border-white/10 pt-2 flex flex-col gap-1">
+                {hud.newlyCompletedContracts.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between text-xs text-[#34D399]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Award className="h-3.5 w-3.5" />
+                      Bounty: {c.title}
+                    </span>
+                    <span className="font-mono-num">+{c.rewardEmbers}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={onRestart}
+              className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] text-sm sm:text-base font-bold text-white hover:brightness-110 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Climb Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={onReturnToTitle}
+              className="flex h-12 sm:w-44 items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#160f0c] text-sm font-semibold text-[#FAF5EE] hover:border-white/35 cursor-pointer"
+            >
+              <Hammer className="h-4 w-4 text-[#FBBF24]" />
+              <span>Title & Forge</span>
+            </button>
+          </div>
+
+          <div className="mt-4 text-center text-[11px] text-[#FAF5EE]/45">
+            © 2026 Vann Family Ventures LLC · Eighty 8th Ascent
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};

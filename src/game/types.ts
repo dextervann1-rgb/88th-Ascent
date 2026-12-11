@@ -1,0 +1,709 @@
+export type GamePhase =
+  | 'title'
+  | 'playing'
+  | 'relic_draft'
+  | 'paused'
+  | 'victory'
+  | 'defeat';
+
+export type GameMode = 'campaign' | 'endless';
+
+export type TrialId = 'standard' | 'solar_blitz' | 'iron_sovereign';
+
+export interface TrialDef {
+  id: TrialId;
+  name: string;
+  tagline: string;
+  rewardMultiplier: number;
+  rewardLabel: string;
+  accentHex: string;
+}
+
+export const TRIALS: TrialDef[] = [
+  {
+    id: 'standard',
+    name: 'Standard Ascent',
+    tagline: 'Balanced spire climb with full heart vessels and steady threat scaling.',
+    rewardMultiplier: 1.0,
+    rewardLabel: '1.0x Embers',
+    accentHex: '#FDE047',
+  },
+  {
+    id: 'solar_blitz',
+    name: 'Solar Blitz',
+    tagline: 'Faster abyss rise, agile Sentinels, +40% starting Fury, and boosted spoils.',
+    rewardMultiplier: 1.35,
+    rewardLabel: '1.35x Embers',
+    accentHex: '#FF6B1A',
+  },
+  {
+    id: 'iron_sovereign',
+    name: 'Iron Sovereign',
+    tagline: 'High-stakes mastery: 2 base hearts, relentless Wardens from Floor 2, huge payout.',
+    rewardMultiplier: 1.75,
+    rewardLabel: '1.75x Embers',
+    accentHex: '#FB7185',
+  },
+];
+
+export type CameraPreset = 'auto' | 'dynamic' | 'classic' | 'heroic' | 'orbit360';
+
+export type BlessingKind = 'shield' | 'double' | 'surge';
+
+export type PlatformKind = 'normal' | 'moving' | 'crumble' | 'bounce' | 'spike' | 'shrine';
+
+export type TowerEventKind = 'none' | 'updraft' | 'ember_rain' | 'eclipse' | 'meteor_storm';
+
+export const APP_ICON_URL = '/src/assets/images/eighty_8th_ascent_icon_1796949938939.jpg';
+
+export type RealmId =
+  | 'obsidian_forge'
+  | 'glacial_spire'
+  | 'emerald_sanctum'
+  | 'astral_citadel'
+  | 'solar_cataclysm';
+
+export interface RealmTheme {
+  id: RealmId;
+  name: string;
+  tagline: string;
+  unlockCost: number;
+  skyTop: number;
+  skyBottom: number;
+  fogColor: number;
+  fogDensity: number;
+  stoneBase: string;
+  stoneMortar: string;
+  stoneAccent: string;
+  pillarColor: number;
+  trimEmissive: number;
+  accentHex: string;
+  secondaryHex: string;
+  keyLightColor: number;
+  hemiSkyColor: number;
+  hemiGroundColor: number;
+  rimLightColor: number;
+  particleColorA: number;
+  particleColorB: number;
+}
+
+export const REALMS: RealmTheme[] = [
+  {
+    id: 'obsidian_forge',
+    name: 'Obsidian Forge',
+    tagline: 'Volcanic basalt spire lit by molten furnace seams.',
+    unlockCost: 0,
+    skyTop: 0x07050a,
+    skyBottom: 0x1f0f07,
+    fogColor: 0x130a06,
+    fogDensity: 0.022,
+    stoneBase: '#271b14',
+    stoneMortar: '#110a07',
+    stoneAccent: '#4a2d1b',
+    pillarColor: 0x261912,
+    trimEmissive: 0xff6b1a,
+    accentHex: '#FF6B1A',
+    secondaryHex: '#FDE047',
+    keyLightColor: 0xffb36b,
+    hemiSkyColor: 0x3b4d7a,
+    hemiGroundColor: 0x3d1908,
+    rimLightColor: 0xff8c2b,
+    particleColorA: 0xff6b1a,
+    particleColorB: 0xfde047,
+  },
+  {
+    id: 'glacial_spire',
+    name: 'Glacial Spire',
+    tagline: 'Sapphire ice monoliths beneath shimmering northern auroras.',
+    unlockCost: 0,
+    skyTop: 0x040b18,
+    skyBottom: 0x0e243d,
+    fogColor: 0x081728,
+    fogDensity: 0.02,
+    stoneBase: '#1a2c42',
+    stoneMortar: '#0b1524',
+    stoneAccent: '#2f5073',
+    pillarColor: 0x182b40,
+    trimEmissive: 0x38bdf8,
+    accentHex: '#38BDF8',
+    secondaryHex: '#A5F3FC',
+    keyLightColor: 0xc2ecff,
+    hemiSkyColor: 0x38bdf8,
+    hemiGroundColor: 0x0f1d33,
+    rimLightColor: 0x67e8f9,
+    particleColorA: 0x38bdf8,
+    particleColorB: 0xe0f2fe,
+  },
+  {
+    id: 'emerald_sanctum',
+    name: 'Emerald Sanctum',
+    tagline: 'Ancient jade temple ruins alive with golden fireflies.',
+    unlockCost: 0,
+    skyTop: 0x04120c,
+    skyBottom: 0x0e291c,
+    fogColor: 0x081c13,
+    fogDensity: 0.021,
+    stoneBase: '#1b2e23',
+    stoneMortar: '#0a1610',
+    stoneAccent: '#2d523c',
+    pillarColor: 0x192b21,
+    trimEmissive: 0x10b981,
+    accentHex: '#10B981',
+    secondaryHex: '#FDE047',
+    keyLightColor: 0xd9f99d,
+    hemiSkyColor: 0x34d399,
+    hemiGroundColor: 0x0c2116,
+    rimLightColor: 0xfacc15,
+    particleColorA: 0x34d399,
+    particleColorB: 0xfef08a,
+  },
+  {
+    id: 'astral_citadel',
+    name: 'Astral Citadel',
+    tagline: 'Star-forged indigo vaults adrift in deep violet nebulae.',
+    unlockCost: 60,
+    skyTop: 0x08051a,
+    skyBottom: 0x1e1142,
+    fogColor: 0x120a29,
+    fogDensity: 0.019,
+    stoneBase: '#23193d',
+    stoneMortar: '#100a21',
+    stoneAccent: '#443075',
+    pillarColor: 0x201738,
+    trimEmissive: 0xa855f7,
+    accentHex: '#A855F7',
+    secondaryHex: '#F59E0B',
+    keyLightColor: 0xe9d5ff,
+    hemiSkyColor: 0x818cf8,
+    hemiGroundColor: 0x22103b,
+    rimLightColor: 0xf59e0b,
+    particleColorA: 0xc084fc,
+    particleColorB: 0xfbbf24,
+  },
+  {
+    id: 'solar_cataclysm',
+    name: 'Solar Cataclysm',
+    tagline: 'Gilded marble battlements bathed in radiant solar flares.',
+    unlockCost: 120,
+    skyTop: 0x1a0804,
+    skyBottom: 0x3d1706,
+    fogColor: 0x240d04,
+    fogDensity: 0.018,
+    stoneBase: '#3d2a1d',
+    stoneMortar: '#1f120b',
+    stoneAccent: '#78502a',
+    pillarColor: 0x362418,
+    trimEmissive: 0xfacc15,
+    accentHex: '#FACC15',
+    secondaryHex: '#FB7185',
+    keyLightColor: 0xfff3b0,
+    hemiSkyColor: 0xf59e0b,
+    hemiGroundColor: 0x451208,
+    rimLightColor: 0xfb7185,
+    particleColorA: 0xfde047,
+    particleColorB: 0xfb7185,
+  },
+];
+
+export type ZoneMutatorId =
+  | 'balanced'
+  | 'thermal_updrafts'
+  | 'curved_polarity'
+  | 'eclipse_shroud'
+  | 'low_gravity';
+
+export interface ZoneDef {
+  zone: number;
+  floorStart: number;
+  floorEnd: number;
+  name: string;
+  mutator: ZoneMutatorId;
+  mutatorLabel: string;
+  mutatorDetail: string;
+  perkLabel: string;
+  accentColor: string;
+}
+
+export const FLOOR_STEP_UNITS = 10; // 10 world units per floor -> Floor 88 = 880m summit!
+export const TARGET_EMBERS = 88;
+export const TARGET_FLOOR = 88;
+
+export const CAMPAIGN_ZONES: ZoneDef[] = [
+  {
+    zone: 1,
+    floorStart: 1,
+    floorEnd: 11,
+    name: 'Ember Foundry',
+    mutator: 'balanced',
+    mutatorLabel: 'Foundry Baseline',
+    mutatorDetail: 'Balanced gravity and crisp footing to build early Flow momentum.',
+    perkLabel: 'Wisp Crush',
+    accentColor: '#FF6B1A',
+  },
+  {
+    zone: 2,
+    floorStart: 12,
+    floorEnd: 22,
+    name: 'Thermal Kilns',
+    mutator: 'thermal_updrafts',
+    mutatorLabel: 'Thermal Updrafts',
+    mutatorDetail: 'Rising heat currents add +14% jump lift and cushioned descent.',
+    perkLabel: '+1 Max Heart',
+    accentColor: '#F59E0B',
+  },
+  {
+    zone: 3,
+    floorStart: 23,
+    floorEnd: 33,
+    name: 'Magnetite Vaults',
+    mutator: 'curved_polarity',
+    mutatorLabel: 'Curved Polarity',
+    mutatorDetail: 'Shifting magnetic winds gently bend airborne trajectories and pull Embers.',
+    perkLabel: 'Ember Magnet',
+    accentColor: '#38BDF8',
+  },
+  {
+    zone: 4,
+    floorStart: 34,
+    floorEnd: 44,
+    name: 'Shroud Cloister',
+    mutator: 'eclipse_shroud',
+    mutatorLabel: 'Eclipse Shroud',
+    mutatorDetail: 'Twilight veil sharpens silhouettes and grants +35% Score & +30% Fury.',
+    perkLabel: 'Aegis & +4s Relics',
+    accentColor: '#A855F7',
+  },
+  {
+    zone: 5,
+    floorStart: 45,
+    floorEnd: 55,
+    name: 'Astral Core',
+    mutator: 'low_gravity',
+    mutatorLabel: 'Low-Gravity Core',
+    mutatorDetail: '72% gravity unlocks soaring multi-jump chains and dramatic Meteor Slams.',
+    perkLabel: '2x Aerial Flow',
+    accentColor: '#67E8F9',
+  },
+  {
+    zone: 6,
+    floorStart: 56,
+    floorEnd: 66,
+    name: 'Crucible Gale',
+    mutator: 'thermal_updrafts',
+    mutatorLabel: 'Thermal Updrafts',
+    mutatorDetail: 'Intense updrafts paired with predictive dual-shot Sentinels.',
+    perkLabel: '1.5x Royal Score',
+    accentColor: '#FBBF24',
+  },
+  {
+    zone: 7,
+    floorStart: 67,
+    floorEnd: 77,
+    name: 'Polarity Rift',
+    mutator: 'curved_polarity',
+    mutatorLabel: 'Curved Polarity',
+    mutatorDetail: 'High-energy polarity waves and aggressive Void Stalker ambushes.',
+    perkLabel: 'Aegis Overcharge',
+    accentColor: '#C084FC',
+  },
+  {
+    zone: 8,
+    floorStart: 78,
+    floorEnd: 88,
+    name: '88th Crown Spire',
+    mutator: 'low_gravity',
+    mutatorLabel: 'Low-Gravity Core',
+    mutatorDetail: 'Final zero-margin climb to Floor 88 and The 88th Apex Sovereign.',
+    perkLabel: '2x Sovereign Score',
+    accentColor: '#FDE047',
+  },
+];
+
+export function getZoneForFloor(floor: number): ZoneDef {
+  const clamped = Math.max(1, floor);
+  for (const z of CAMPAIGN_ZONES) {
+    if (clamped >= z.floorStart && clamped <= z.floorEnd) return z;
+  }
+  return CAMPAIGN_ZONES[CAMPAIGN_ZONES.length - 1];
+}
+
+// Keep legacy DISTRICTS alias mapped to key milestone zones for pause reference
+export interface DistrictDef {
+  floor: number;
+  name: string;
+  perkLabel: string;
+  perkDetail: string;
+  minAltitude: number;
+  accentColor: string;
+}
+
+export const DISTRICTS: DistrictDef[] = CAMPAIGN_ZONES.map((z) => ({
+  floor: z.floorStart,
+  name: `Z${z.zone} ${z.name}`,
+  perkLabel: z.mutatorLabel,
+  perkDetail: z.mutatorDetail,
+  minAltitude: (z.floorStart - 1) * FLOOR_STEP_UNITS,
+  accentColor: z.accentColor,
+}));
+
+export type AbilityTrackKey = 'dash' | 'slam' | 'stomp' | 'nova' | 'wall_kick';
+
+export type SynergyKind = 'solar_overdrive' | 'thermal_siphon' | 'chrono_apex';
+
+export interface ActiveSynergyCallout {
+  id: number;
+  kind: SynergyKind;
+  title: string;
+  detail: string;
+  accentHex: string;
+}
+
+export type BossStanceId = 'hunter' | 'aegis_parry' | 'sky_repulsor' | 'temporal_anchor';
+
+export interface RadarBlip {
+  id: number;
+  angleDeg: number; // 0 = top/up, 90 = right, 180 = down, 270 = left
+  distanceNorm: number; // 0 (close) .. 1 (far)
+  archetype: 'wisp' | 'sentinel' | 'stalker' | 'warden' | 'sovereign_boss';
+}
+
+export type RelicId =
+  | 'phoenix_pinion'
+  | 'magnet_core'
+  | 'vampiric_stomp'
+  | 'chrono_greaves'
+  | 'golden_greed'
+  | 'titan_spring'
+  | 'aegis_capacitor'
+  | 'nova_amplifier'
+  | 'meteor_crown'
+  | 'tempest_talons';
+
+export interface RelicDef {
+  id: RelicId;
+  name: string;
+  rarity: 'Rare' | 'Epic' | 'Mythic';
+  summary: string;
+  accentHex: string;
+}
+
+export const RELICS: RelicDef[] = [
+  {
+    id: 'phoenix_pinion',
+    name: 'Phoenix Pinion',
+    rarity: 'Mythic',
+    summary: 'Permanently gain +1 extra midair jump for the rest of this climb.',
+    accentHex: '#FF6B1A',
+  },
+  {
+    id: 'magnet_core',
+    name: 'Lodestone Core',
+    rarity: 'Rare',
+    summary: 'Greatly widens Ember Magnet pull range and accelerates shard attraction.',
+    accentHex: '#FBBF24',
+  },
+  {
+    id: 'vampiric_stomp',
+    name: 'Sanguine Greaves',
+    rarity: 'Epic',
+    summary: 'Every 3rd enemy crushed restores +1 Heart and grants +25% Fury.',
+    accentHex: '#FB7185',
+  },
+  {
+    id: 'chrono_greaves',
+    name: 'Chrono Spurs',
+    rarity: 'Epic',
+    summary: 'Reduces Solar Dash and Chrono Slow cooldowns by 35%.',
+    accentHex: '#38BDF8',
+  },
+  {
+    id: 'golden_greed',
+    name: 'Sovereign Mint',
+    rarity: 'Rare',
+    summary: 'Every ember shard grants +50% score and 25% chance for double embers.',
+    accentHex: '#FDE047',
+  },
+  {
+    id: 'titan_spring',
+    name: 'Titan Coil',
+    rarity: 'Rare',
+    summary: '+13% jump height and explosive shockwave bounce on every stomp.',
+    accentHex: '#34D399',
+  },
+  {
+    id: 'aegis_capacitor',
+    name: 'Aegis Capacitor',
+    rarity: 'Mythic',
+    summary: 'Automatically recharges a protective Aegis Shield every 22 seconds.',
+    accentHex: '#67E8F9',
+  },
+  {
+    id: 'nova_amplifier',
+    name: 'Solar Crucible',
+    rarity: 'Epic',
+    summary: 'Fury charges 45% faster and Ember Nova unleashes a massive upward surge.',
+    accentHex: '#F59E0B',
+  },
+  {
+    id: 'meteor_crown',
+    name: 'Meteor Crown',
+    rarity: 'Mythic',
+    summary: 'Meteor Slam creates a 50% wider shockwave and launches you skyward after impact.',
+    accentHex: '#FB7185',
+  },
+  {
+    id: 'tempest_talons',
+    name: 'Tempest Talons',
+    rarity: 'Epic',
+    summary: 'Wall-Kicks fully recharge all mid-air jumps and grant +15% Fury.',
+    accentHex: '#38BDF8',
+  },
+];
+
+export type UpgradeId = 'vitality' | 'thrusters' | 'magnet' | 'crucible' | 'fortune';
+
+export interface MetaUpgradeDef {
+  id: UpgradeId;
+  name: string;
+  description: string;
+  maxLevel: number;
+  baseCost: number;
+  costStep: number;
+  effectPerLevel: string;
+}
+
+export const META_UPGRADES: MetaUpgradeDef[] = [
+  {
+    id: 'vitality',
+    name: 'Heartstone Vitality',
+    description: 'Start every ascent with reinforced heart vessels.',
+    maxLevel: 2,
+    baseCost: 35,
+    costStep: 55,
+    effectPerLevel: '+1 Starting Heart',
+  },
+  {
+    id: 'thrusters',
+    name: 'Solar Thrusters',
+    description: 'Shortens Solar Dash recharge and lengthens dash burst.',
+    maxLevel: 3,
+    baseCost: 25,
+    costStep: 35,
+    effectPerLevel: '-15% Dash Cooldown',
+  },
+  {
+    id: 'magnet',
+    name: 'Gilded Lodestone',
+    description: 'Pulls nearby Ember Shards from Floor 1 onward.',
+    maxLevel: 3,
+    baseCost: 25,
+    costStep: 35,
+    effectPerLevel: '+2.2m Pull Radius',
+  },
+  {
+    id: 'crucible',
+    name: 'Fury Crucible',
+    description: 'Begin climbs with stored Fury and charge Ember Nova faster.',
+    maxLevel: 3,
+    baseCost: 30,
+    costStep: 40,
+    effectPerLevel: '+20 Starting Fury',
+  },
+  {
+    id: 'fortune',
+    name: 'Vault Fortune',
+    description: 'Increases Geyser Pad, Blessing Orb, and Shrine appearances.',
+    maxLevel: 3,
+    baseCost: 30,
+    costStep: 45,
+    effectPerLevel: '+12% Relic Luck',
+  },
+];
+
+export interface ContractDef {
+  id: string;
+  title: string;
+  description: string;
+  rewardEmbers: number;
+  target: number;
+  metric: 'wisps' | 'combo' | 'floor' | 'embers' | 'score' | 'nova' | 'wardens' | 'slams';
+}
+
+export const CONTRACTS: ContractDef[] = [
+  {
+    id: 'c_wisp_hunter',
+    title: 'Sky Cleanser',
+    description: 'Crush 4 enemies in a single ascent.',
+    rewardEmbers: 30,
+    target: 4,
+    metric: 'wisps',
+  },
+  {
+    id: 'c_ember_streak',
+    title: 'Fever Chain',
+    description: 'Reach an 8x Ember Combo streak.',
+    rewardEmbers: 25,
+    target: 8,
+    metric: 'combo',
+  },
+  {
+    id: 'c_nova_blast',
+    title: 'Solar Detonation',
+    description: 'Unleash Ember Nova 2 times in a run.',
+    rewardEmbers: 30,
+    target: 2,
+    metric: 'nova',
+  },
+  {
+    id: 'c_chapel_spire',
+    title: 'Zone Breaker',
+    description: 'Reach Floor 34 (Shroud Cloister) in one ascent.',
+    rewardEmbers: 35,
+    target: 34,
+    metric: 'floor',
+  },
+  {
+    id: 'c_hoard_50',
+    title: 'Royal Treasurer',
+    description: 'Gather 50 Embers in a single climb.',
+    rewardEmbers: 40,
+    target: 50,
+    metric: 'embers',
+  },
+  {
+    id: 'c_high_score',
+    title: 'Sovereign Legend',
+    description: 'Score 2,500+ points in one ascent.',
+    rewardEmbers: 50,
+    target: 2500,
+    metric: 'score',
+  },
+  {
+    id: 'c_warden_slayer',
+    title: 'Warden Breaker',
+    description: 'Vanquish 2 Spire Warden minibosses in a single climb.',
+    rewardEmbers: 65,
+    target: 2,
+    metric: 'wardens',
+  },
+  {
+    id: 'c_meteor_master',
+    title: 'Meteor Striker',
+    description: 'Land 4 Meteor Ground Slams in a single ascent.',
+    rewardEmbers: 40,
+    target: 4,
+    metric: 'slams',
+  },
+  {
+    id: 'c_eighty_eighth',
+    title: 'Eighty 8th Emblem',
+    description: 'Collect 88 Embers in a single climb.',
+    rewardEmbers: 88,
+    target: 88,
+    metric: 'embers',
+  },
+];
+
+export interface ProfileState {
+  treasuryEmbers: number;
+  bestScore: number;
+  highestFloor: number;
+  victories: number;
+  totalRuns: number;
+  totalWispsCrushed: number;
+  totalWardensSlain: number;
+  selectedRealm: RealmId;
+  unlockedRealms: RealmId[];
+  upgrades: Record<UpgradeId, number>;
+  completedContracts: string[];
+}
+
+export interface DistrictBanner {
+  id: number;
+  title: string;
+  subtitle: string;
+  accentHex: string;
+}
+
+export interface ActiveWardenInfo {
+  name: string;
+  hp: number;
+  maxHp: number;
+  isFinalBoss: boolean;
+  phase: number;
+  maxPhases: number;
+  stance: BossStanceId;
+  stanceLabel: string;
+  adaptationCallout: string;
+  counterHint: string;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  mode: GameMode;
+  trial: TrialId;
+  realmId: RealmId;
+  cameraPreset: CameraPreset;
+  hearts: number;
+  maxHearts: number;
+  embers: number;
+  score: number;
+  floor: number;
+  zoneIndex: number;
+  zoneName: string;
+  zoneMutator: ZoneMutatorId;
+  zoneMutatorLabel: string;
+  polaritySign: number; // -1..+1 live magnetic wave when curved_polarity active
+  altitudeMeters: number;
+  combo: number;
+  feverActive: boolean;
+  fury: number; // 0..100
+  flowScore: number; // 0..100 real-time SpireDirector Flow Score
+  flowBand: 'Calm' | 'Flow' | 'Apex';
+  activeSynergy: ActiveSynergyCallout | null;
+  jumpsRemaining: number;
+  maxJumps: number;
+  wallSliding: boolean;
+  slamActive: boolean;
+  slamCooldown: number;
+  abyssDanger: boolean;
+  magmaDistanceMeters: number;
+  magmaPressurePct: number; // 0 (safe) .. 100 (imminent)
+  eightyEighthClaimed: boolean;
+  threatLevel: number;
+  threatLabel: string;
+  activeWarden: ActiveWardenInfo | null;
+  wardensSlain: number;
+  slamsLanded: number;
+  radarBlips: RadarBlip[];
+  autoViewFocus: string;
+  airChain: number;
+  grazeCount: number;
+  lockOnActive: boolean;
+  orbitAngleDeg: number;
+  cameraZoom: number;
+  dashCooldown: number;
+  dashMaxCooldown: number;
+  chronoCooldown: number;
+  chronoMaxCooldown: number;
+  chronoActive: boolean;
+  blessing: BlessingKind | null;
+  blessingTime: number;
+  blessingMaxTime: number;
+  activeEvent: TowerEventKind;
+  eventTimer: number;
+  activeRelics: RelicId[];
+  draftChoices: RelicDef[];
+  elapsedSeconds: number;
+  enemiesCrushed: number;
+  novasUsed: number;
+  maxComboReached: number;
+  runBankedEmbers: number;
+  newlyCompletedContracts: ContractDef[];
+  causeOfDefeat: string;
+  banner: DistrictBanner | null;
+}
+
+export const PROFILE_STORAGE_KEY = 'amber_ascent_profile_3d_v2';
+export const MUTE_STORAGE_KEY = 'amber_ascent_muted_v1';
+export const MUSIC_STORAGE_KEY = 'eighty_8th_music_v1';
