@@ -263,18 +263,32 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
     HERO_CLASSES.find((c) => c.id === profile.selectedClass) ?? HERO_CLASSES[0];
   const unlockedZones = CAMPAIGN_ZONES.filter((z) => profile.highestFloor >= z.floorStart);
 
-  // Close drawer on Escape
+  // Close drawer on Escape, or launch match on Enter from Title Screen
   useEffect(() => {
-    if (drawer === 'none') return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Escape') {
-        e.preventDefault();
-        setDrawer('none');
+      if (drawer !== 'none') {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setDrawer('none');
+        }
+        return;
+      }
+      if (hud.phase === 'title' && e.code === 'Enter' && !e.repeat) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'BUTTON' && tag !== 'A' && tag !== 'INPUT') {
+          e.preventDefault();
+          onStartRun(
+            selectedMode,
+            selectedTrial,
+            selectedMode === 'campaign' ? selectedZone : 1,
+            profile.selectedClass
+          );
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer]);
+  }, [drawer, hud.phase, onStartRun, profile.selectedClass, selectedMode, selectedTrial, selectedZone]);
 
   const activeRealm = REALMS.find((r) => r.id === profile.selectedRealm) ?? REALMS[0];
 
@@ -470,7 +484,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
         />
 
         {/* Top Bar: Quiet Realm, Treasury & Sound Controls */}
-        <div className="flex items-center justify-between px-5 pt-4 sm:px-8 sm:pt-5">
+        <div className="flex shrink-0 items-center justify-between px-4 pt-2.5 pb-1 sm:px-7 sm:pt-3.5">
           <div className="text-xs sm:text-sm text-[#FAF5EE]/75 font-medium">
             <span>{activeRealm.name}</span>
             <span className="mx-2 text-white/25">·</span>
@@ -479,12 +493,12 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             </span>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div className="pointer-events-auto flex items-center gap-1.5">
             <button
               type="button"
               onClick={onResetOrbit}
               title="Reset 360° Spire Camera"
-              className="hidden sm:flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-[#0d0806]/90 px-3 text-xs font-medium text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
+              className="hidden sm:flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-[#0d0806]/90 px-3 text-xs font-medium text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
             >
               <Compass className="h-3.5 w-3.5 text-[#38BDF8]" />
               <span>360° Drag Ready</span>
@@ -494,7 +508,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               onClick={onToggleMusic}
               title={musicEnabled ? 'Disable Spire music pulse' : 'Enable Spire music pulse'}
               aria-label={musicEnabled ? 'Disable Spire music pulse' : 'Enable Spire music pulse'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border bg-[#0d0806]/90 transition-colors hover:border-white/35 cursor-pointer ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl border bg-[#0d0806]/90 transition-colors hover:border-white/35 cursor-pointer ${
                 musicEnabled && !muted
                   ? 'border-[#FBBF24]/40 text-[#FDE047]'
                   : 'border-white/15 text-[#FAF5EE]/45'
@@ -506,48 +520,75 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#0d0806]/90 text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-[#0d0806]/90 text-[#FAF5EE]/85 transition-colors hover:border-white/35 hover:text-white cursor-pointer"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Main Left Hero Stage */}
-        <div className="flex-1 flex items-center px-5 sm:px-8 md:px-14">
-          <div className="pointer-events-auto w-full max-w-[490px] flex flex-col gap-4">
+        {/* Main Left Hero Stage (Compact & scroll-safe so Start CTA is always visible above the fold) */}
+        <div className="min-h-0 flex-1 flex items-center px-4 py-1.5 sm:px-7 md:px-12">
+          <div className="pointer-events-auto max-h-full w-full max-w-[468px] overflow-y-auto pr-1 flex flex-col gap-2 sm:gap-2.5">
             {/* Official App Icon + Bespoke SVG Wordmark */}
-            <div className="flex items-center gap-3.5">
-              <AppIconImage sizeClass="h-16 w-16 sm:h-20 sm:w-20 shrink-0" />
-              <TitleLockup className="w-[240px] sm:w-[345px] h-auto" />
+            <div className="flex items-center gap-3">
+              <AppIconImage sizeClass="h-12 w-12 sm:h-14 sm:w-14 shrink-0" />
+              <TitleLockup className="w-[195px] sm:w-[255px] h-auto" />
             </div>
 
-            <p className="text-sm sm:text-base leading-relaxed text-[#FAF5EE]/80 max-w-[440px]">
-              Climb 88 floors across 8 mutator zones powered by SpireDirector pacing, adaptive predictive Wardens, kinetic synergies, and the Floor 88 Sovereign boss.
-            </p>
+            <div className="flex flex-col gap-1">
+              <p className="text-xs sm:text-[13px] leading-snug text-[#FAF5EE]/78 max-w-[440px]">
+                Climb 88 floors across 8 mutator zones with SpireDirector pacing, Solar Parry counters, adaptive Wardens, and the Floor 88 Sovereign boss.
+              </p>
 
-            {/* Quiet Unboxed Personal Stats */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-mono-num text-[#FAF5EE]/70">
-              <span>Best {profile.bestScore.toLocaleString()}</span>
-              <span className="text-white/25">·</span>
-              <span>Highest Floor {profile.highestFloor}</span>
-              <span className="text-white/25">·</span>
+              {/* Quiet Unboxed Personal Stats */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-mono-num text-[#FAF5EE]/68">
+                <span>Best {profile.bestScore.toLocaleString()}</span>
+                <span className="text-white/25">·</span>
+                <span>Floor {profile.highestFloor}</span>
+                <span className="text-white/25">·</span>
+                <span>
+                  Style{' '}
+                  <strong style={{ color: GRADE_COLORS[profile.bestStyleRank ?? 'D'] }}>
+                    {profile.bestStyleRank ?? 'D'}
+                  </strong>
+                </span>
+                <span className="text-white/25">·</span>
+                <span>Crowns {profile.victories}</span>
+              </div>
+            </div>
+
+            {/* Primary CTA placed prominently so starting a climb is effortless */}
+            <button
+              type="button"
+              onClick={() =>
+                onStartRun(
+                  selectedMode,
+                  selectedTrial,
+                  selectedMode === 'campaign' ? selectedZone : 1,
+                  profile.selectedClass
+                )
+              }
+              className="flex h-11 sm:h-12 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-5 text-sm sm:text-base font-bold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] cursor-pointer whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
               <span>
-                Peak Style{' '}
-                <strong style={{ color: GRADE_COLORS[profile.bestStyleRank ?? 'D'] }}>
-                  {profile.bestStyleRank ?? 'D'}
-                </strong>
+                {selectedMode === 'daily'
+                  ? 'Launch Daily Spire'
+                  : selectedMode === 'endless'
+                    ? 'Enter Endless Spire'
+                    : selectedZone > 1
+                      ? `Warp to Zone ${selectedZone} Climb`
+                      : 'Start Campaign Climb'}
               </span>
-              <span className="text-white/25">·</span>
-              <span>Crowns {profile.victories}</span>
-            </div>
+            </button>
 
             {/* 3-Way Mode Selector: Campaign / Daily Spire / Endless */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 p-1.5">
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/12 bg-[#0d0806]/92 p-1">
               <button
                 type="button"
                 onClick={() => setSelectedMode('campaign')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'campaign'
                     ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
                     : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
@@ -559,7 +600,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedMode('daily')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'daily'
                     ? 'bg-[#0c2130] text-[#7DD3FC] border border-[#38BDF8]/55'
                     : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
@@ -571,7 +612,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedMode('endless')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedMode === 'endless'
                     ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
                     : 'text-[#FAF5EE]/65 hover:text-[#FAF5EE]'
@@ -583,8 +624,8 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             </div>
 
             {/* Sovereign Hero Class Selector */}
-            <div className="rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
-              <div className="grid grid-cols-3 gap-1.5">
+            <div className="rounded-xl border border-white/10 bg-[#0d0806]/90 p-1">
+              <div className="grid grid-cols-3 gap-1">
                 {HERO_CLASSES.map((cls) => {
                   const active = profile.selectedClass === cls.id;
                   return (
@@ -592,7 +633,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                       key={cls.id}
                       type="button"
                       onClick={() => onSelectHeroClass(cls.id)}
-                      className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                      className={`flex flex-col items-center justify-center rounded-lg px-2 py-1 text-center transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#21140d] border text-[#FAF5EE]'
                           : 'border border-transparent text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
@@ -602,7 +643,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                       }}
                     >
                       <span
-                        className="text-[11px] sm:text-xs font-bold whitespace-nowrap"
+                        className="text-[11px] font-bold whitespace-nowrap"
                         style={{ color: active ? cls.accentHex : undefined }}
                       >
                         {cls.shortName}
@@ -614,7 +655,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                   );
                 })}
               </div>
-              <div className="mt-1.5 px-1.5 text-[11px] text-[#FAF5EE]/70 truncate">
+              <div className="mt-1 px-1.5 text-[10px] sm:text-[11px] text-[#FAF5EE]/70 truncate">
                 <span className="font-semibold" style={{ color: activeClassDef.accentHex }}>
                   {activeClassDef.name}:
                 </span>{' '}
@@ -624,25 +665,25 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
 
             {/* Daily Seed Summary OR Strategic Trial + Waystone Selector */}
             {selectedMode === 'daily' ? (
-              <div className="flex items-center justify-between rounded-xl border border-[#38BDF8]/35 bg-[#0a1824]/92 px-3.5 py-2.5 text-xs">
-                <div>
+              <div className="flex items-center justify-between rounded-xl border border-[#38BDF8]/35 bg-[#0a1824]/92 px-3 py-2 text-xs">
+                <div className="min-w-0">
                   <div className="font-semibold text-[#BAE6FD]">
                     Daily Seed · {todayKey}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[#FAF5EE]/65">
-                    Identical spire layout for all climbers · Solar Blitz · +25% Embers
+                  <div className="mt-0.5 text-[10px] sm:text-[11px] text-[#FAF5EE]/65 truncate">
+                    Deterministic layout · Solar Blitz · +25% Embers
                   </div>
                 </div>
                 <div className="text-right shrink-0 pl-2">
                   <div className="text-[10px] text-[#FAF5EE]/50">Today&apos;s Best</div>
-                  <div className="font-mono-num text-sm font-bold text-[#FDE047]">
+                  <div className="font-mono-num text-xs sm:text-sm font-bold text-[#FDE047]">
                     {todayDailyBest.toLocaleString()}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col gap-1.5">
-                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#0d0806]/90 p-1.5">
+              <div className="flex flex-col gap-1">
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#0d0806]/90 p-1">
                   {TRIALS.map((trialDef) => {
                     const active = selectedTrial === trialDef.id;
                     return (
@@ -651,13 +692,13 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                         type="button"
                         onClick={() => setSelectedTrial(trialDef.id)}
                         title={trialDef.tagline}
-                        className={`flex flex-col items-center justify-center rounded-lg px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                        className={`flex flex-col items-center justify-center rounded-lg px-2 py-1 text-center transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#21130b] border border-white/25 text-[#FAF5EE]'
                             : 'text-[#FAF5EE]/60 hover:text-[#FAF5EE]'
                         }`}
                       >
-                        <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">
+                        <span className="text-[11px] font-semibold whitespace-nowrap">
                           {trialDef.name.replace(' Ascent', '')}
                         </span>
                         <span
@@ -673,7 +714,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
 
                 {/* Unlocked Zone Waystone Fast-Warp (Campaign only, once Zone 2+ unlocked) */}
                 {selectedMode === 'campaign' && unlockedZones.length > 1 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-[#0d0806]/90 px-2 py-1.5">
+                  <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-white/10 bg-[#0d0806]/90 px-2 py-1">
                     <span className="text-[10px] font-semibold text-[#FAF5EE]/55 shrink-0 px-1">
                       Waystone
                     </span>
@@ -684,7 +725,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                           key={z.zone}
                           type="button"
                           onClick={() => setSelectedZone(z.zone)}
-                          className={`rounded-lg px-2 py-1 font-mono-num text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          className={`rounded-lg px-2 py-0.5 font-mono-num text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                             active
                               ? 'bg-[#29170b] text-[#FDE047] border border-[#FBBF24]/50'
                               : 'text-[#FAF5EE]/65 hover:text-white border border-transparent'
@@ -699,86 +740,59 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               </div>
             )}
 
-            {/* Primary CTA */}
-            <div className="flex flex-col gap-2.5">
+            {/* Secondary Functional Panels: Features, Realms, Forge, Bounties */}
+            <div className="grid grid-cols-4 gap-1.5">
               <button
                 type="button"
-                onClick={() =>
-                  onStartRun(
-                    selectedMode,
-                    selectedTrial,
-                    selectedMode === 'campaign' ? selectedZone : 1,
-                    profile.selectedClass
-                  )
-                }
-                className="flex h-12 sm:h-13 w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-6 text-base font-bold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] cursor-pointer"
+                onClick={() => setDrawer('features')}
+                className="flex h-9 items-center justify-center gap-1 rounded-xl border border-[#38BDF8]/35 bg-[#0c1822]/92 px-2 text-[11px] sm:text-xs font-semibold text-[#BAE6FD] transition-colors hover:border-[#38BDF8]/70 hover:text-white cursor-pointer whitespace-nowrap"
               >
-                <Play className="h-5 w-5 fill-current" />
-                <span>
-                  {selectedMode === 'daily'
-                    ? 'Launch Daily Spire'
-                    : selectedMode === 'endless'
-                      ? 'Enter Endless Spire'
-                      : selectedZone > 1
-                        ? `Warp to Zone ${selectedZone} Climb`
-                        : 'Start Campaign Climb'}
-                </span>
+                <Layers className="h-3.5 w-3.5 text-[#38BDF8] shrink-0" />
+                <span>Features</span>
               </button>
 
-              {/* Secondary Functional Panels: Features, Realms, Forge, Bounties */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDrawer('features')}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#0c1822]/92 px-2.5 text-xs sm:text-sm font-semibold text-[#BAE6FD] transition-colors hover:border-[#38BDF8]/70 hover:text-white cursor-pointer whitespace-nowrap"
-                >
-                  <Layers className="h-4 w-4 text-[#38BDF8]" />
-                  <span>Features</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setDrawer('realms')}
+                className="flex h-9 items-center justify-center gap-1 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2 text-[11px] sm:text-xs font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: activeRealm.accentHex }} />
+                <span>Realms</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setDrawer('realms')}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
-                >
-                  <Globe className="h-4 w-4" style={{ color: activeRealm.accentHex }} />
-                  <span>Realms</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setDrawer('forge')}
+                className="flex h-9 items-center justify-center gap-1 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2 text-[11px] sm:text-xs font-medium text-[#FAF5EE]/90 transition-colors hover:border-[#FDE047]/45 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                <Hammer className="h-3.5 w-3.5 text-[#FBBF24] shrink-0" />
+                <span>Forge</span>
+                {canAffordAnyUpgrade && (
+                  <span className="font-mono-num text-[10px] font-bold text-[#FDE047]">+</span>
+                )}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setDrawer('forge')}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-[#FDE047]/45 hover:text-white cursor-pointer whitespace-nowrap"
-                >
-                  <Hammer className="h-4 w-4 text-[#FBBF24]" />
-                  <span>Forge</span>
-                  {canAffordAnyUpgrade && (
-                    <span className="font-mono-num text-[11px] font-bold text-[#FDE047]">+</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDrawer('contracts')}
-                  className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2.5 text-xs sm:text-sm font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
-                >
-                  <ScrollText className="h-4 w-4 text-[#38BDF8]" />
-                  <span>
-                    Bounties{' '}
-                    <span className="font-mono-num text-[11px] text-[#FAF5EE]/55">
-                      {profile.completedContracts.length}/{CONTRACTS.length}
-                    </span>
+              <button
+                type="button"
+                onClick={() => setDrawer('contracts')}
+                className="flex h-9 items-center justify-center gap-1 rounded-xl border border-white/12 bg-[#0d0806]/92 px-2 text-[11px] sm:text-xs font-medium text-[#FAF5EE]/90 transition-colors hover:border-white/30 hover:text-white cursor-pointer whitespace-nowrap"
+              >
+                <ScrollText className="h-3.5 w-3.5 text-[#38BDF8] shrink-0" />
+                <span>
+                  Bounties{' '}
+                  <span className="font-mono-num text-[10px] text-[#FAF5EE]/55">
+                    {profile.completedContracts.length}/{CONTRACTS.length}
                   </span>
-                </button>
-              </div>
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
         {/* Bottom Bar: Controls Hint + Vann Family Ventures LLC Legal Footer */}
-        <footer className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-white/10 bg-[#080504]/85 px-5 py-3 sm:px-8 text-[11px] text-[#FAF5EE]/55">
+        <footer className="flex shrink-0 flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-t border-white/10 bg-[#080504]/88 px-4 py-2 sm:px-7 text-[11px] text-[#FAF5EE]/55">
           <div className="truncate">
-            A/D Move · Space Double Jump · S Air Slam · Shift 360° Dash · Q Nova · C Chrono · Drag 3D Spire to Orbit 360°
+            A/D Move · Space Double Jump · S Air Slam · Shift 360° Dash · Q Nova · C Chrono · Enter Start
           </div>
           <div className="pointer-events-auto flex items-center gap-2 shrink-0 text-[#FAF5EE]/70">
             <span>© 2026 Vann Family Ventures LLC. All rights reserved.</span>
