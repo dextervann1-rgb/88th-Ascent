@@ -473,7 +473,9 @@ export type RelicId =
   | 'aegis_capacitor'
   | 'nova_amplifier'
   | 'meteor_crown'
-  | 'tempest_talons';
+  | 'tempest_talons'
+  | 'tether_overcharge'
+  | 'aether_pinions';
 
 export interface RelicDef {
   id: RelicId;
@@ -554,9 +556,30 @@ export const RELICS: RelicDef[] = [
     summary: 'Wall-Kicks fully recharge all mid-air jumps and grant +15% Fury.',
     accentHex: '#38BDF8',
   },
+  {
+    id: 'tether_overcharge',
+    name: 'Arcane Tether Core',
+    rarity: 'Epic',
+    summary: 'Kinetic Tether resets Solar Dash on latch and sparks nearby foes with shock damage.',
+    accentHex: '#22D3EE',
+  },
+  {
+    id: 'aether_pinions',
+    name: 'Aether Pinions',
+    rarity: 'Mythic',
+    summary: 'Solar Glide grants gentle upward lift and boosts midair precision control by +45%.',
+    accentHex: '#FDE047',
+  },
 ];
 
-export type UpgradeId = 'vitality' | 'thrusters' | 'magnet' | 'crucible' | 'fortune';
+export type UpgradeId =
+  | 'vitality'
+  | 'thrusters'
+  | 'magnet'
+  | 'crucible'
+  | 'fortune'
+  | 'tether'
+  | 'wings';
 
 export interface MetaUpgradeDef {
   id: UpgradeId;
@@ -614,6 +637,24 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
     costStep: 45,
     effectPerLevel: '+12% Relic Luck',
   },
+  {
+    id: 'tether',
+    name: 'Kinetic Grapple Coil',
+    description: 'Extends Kinetic Tether latch range and accelerates grapple recharge.',
+    maxLevel: 3,
+    baseCost: 30,
+    costStep: 40,
+    effectPerLevel: '+1.8m Reach · -14% CD',
+  },
+  {
+    id: 'wings',
+    name: 'Solar Glide Pinions',
+    description: 'Enhances hold-to-glide lift, midair steering precision, and parry window.',
+    maxLevel: 3,
+    baseCost: 28,
+    costStep: 38,
+    effectPerLevel: '+18% Glide Control',
+  },
 ];
 
 export interface ContractDef {
@@ -622,7 +663,7 @@ export interface ContractDef {
   description: string;
   rewardEmbers: number;
   target: number;
-  metric: 'wisps' | 'combo' | 'floor' | 'embers' | 'score' | 'nova' | 'wardens' | 'slams';
+  metric: 'wisps' | 'combo' | 'floor' | 'embers' | 'score' | 'nova' | 'wardens' | 'slams' | 'tethers';
 }
 
 export const CONTRACTS: ContractDef[] = [
@@ -698,7 +739,37 @@ export const CONTRACTS: ContractDef[] = [
     target: 88,
     metric: 'embers',
   },
+  {
+    id: 'c_tether_ace',
+    title: 'Tether Acrobat',
+    description: 'Land 5 Kinetic Tether latches or zip-strikes in one ascent.',
+    rewardEmbers: 45,
+    target: 5,
+    metric: 'tethers',
+  },
 ];
+
+export type ControlLayoutMode = 'radial' | 'dock' | 'zen';
+
+export interface ControlSettings {
+  layout: ControlLayoutMode;
+  handedness: 'right' | 'left';
+  scale: number; // 0.85 .. 1.25
+  opacity: number; // 0.45 .. 1.0
+  floatingStick: boolean;
+  smartAssist: boolean; // Auto-ledge vault forgiveness + smart tether/dash aim assist
+  flickToDash: boolean; // Quick flick past stick rim triggers Solar Dash
+}
+
+export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
+  layout: 'radial',
+  handedness: 'right',
+  scale: 1,
+  opacity: 0.94,
+  floatingStick: false,
+  smartAssist: true,
+  flickToDash: true,
+};
 
 export interface ProfileState {
   treasuryEmbers: number;
@@ -772,9 +843,20 @@ export interface HudSnapshot {
   activeSynergy: ActiveSynergyCallout | null;
   jumpsRemaining: number;
   maxJumps: number;
+  onGround: boolean;
+  gliding: boolean;
   wallSliding: boolean;
   slamActive: boolean;
   slamCooldown: number;
+  parryActive: boolean;
+  parryCooldown: number;
+  parryMaxCooldown: number;
+  tetherActive: boolean;
+  tetherCooldown: number;
+  tetherMaxCooldown: number;
+  tetherTargetKind: 'none' | 'enemy' | 'ledge';
+  tethersUsed: number;
+  gamepadConnected: boolean;
   abyssDanger: boolean;
   magmaDistanceMeters: number;
   magmaPressurePct: number; // 0 (safe) .. 100 (imminent)
@@ -818,3 +900,4 @@ export interface HudSnapshot {
 export const PROFILE_STORAGE_KEY = 'amber_ascent_profile_3d_v2';
 export const MUTE_STORAGE_KEY = 'amber_ascent_muted_v1';
 export const MUSIC_STORAGE_KEY = 'eighty_8th_music_v1';
+export const CONTROLS_STORAGE_KEY = 'eighty_8th_controls_v1';

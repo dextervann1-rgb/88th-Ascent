@@ -82,22 +82,22 @@ const CAMERA_NAMES: Record<CameraPreset, string> = {
 
 const FEATURE_HIGHLIGHTS = [
   {
+    icon: Compass,
+    accent: '#38BDF8',
+    title: 'Dynamic Control Studio, Radial Arc & Gamepad',
+    body: 'Switch live between Ergonomic Radial Arc, Tactical Dock, and Zen layouts, mirror left/right handedness, resize/fade HUD, enable Floating Stick, Flick-to-Dash, or plug in any Gamepad.',
+  },
+  {
     icon: Swords,
     accent: '#FF6B1A',
-    title: '3 Sovereign Classes & Solar Parry Counter',
-    body: 'Choose Solar Vanguard, Zephyr Strider, or Chrono Arcanist—then Solar Dash or Meteor Slam through enemy fire to deflect golden homing counter-bolts right back at bosses.',
+    title: 'Kinetic Tether, Solar Glide & Grounded Parry',
+    body: 'Zip-strike enemies or vault onto ledges with Kinetic Tether (G / R-Click), hold Jump midair to fan open 3D Solar Glide Wings, and trigger grounded Solar Parry (S) to deflect fire.',
   },
   {
     icon: Sparkles,
     accent: '#FDE047',
-    title: 'Live Style Rank (D → 88X) & Mastery Grades',
-    body: 'Chain Ember jump-arcs, Solar Grazes, Parries, and Kinetic Synergies to climb from D to 88X (2.5x live score), earning Speed, Style, Flow, and Execution post-run grades.',
-  },
-  {
-    icon: Compass,
-    accent: '#38BDF8',
-    title: 'Intelligent Auto-View 3D Camera & Joystick',
-    body: 'Auto-View frames upcoming routes, Wall-Kicks, and Boss duels automatically alongside the sculpted chrome-shaft arcade joystick, 3D landing ring, and Solar-Snap lock-on.',
+    title: '3 Sovereign Classes & Style Rank (D → 88X)',
+    body: 'Play Solar Vanguard, Zephyr Strider, or Chrono Arcanist—chain Ember arcs, Parries, Tether Strikes, and Kinetic Synergies up to 88X (2.5x score) for Speed, Style, Flow & Combat grades.',
   },
   {
     icon: Skull,
@@ -114,8 +114,8 @@ const FEATURE_HIGHLIGHTS = [
   {
     icon: Globe,
     accent: '#10B981',
-    title: '5 Switchable 3D Realms, Relics & Forge',
-    body: 'Switch worlds live across 5 PBR realms, draft 10 mythic relics, challenge Standard, Solar Blitz (1.35x), or Iron Sovereign (1.75x) Trials, and forge permanent upgrades.',
+    title: '5 Switchable 3D Realms, 12 Relics & 7 Forge Tiers',
+    body: 'Switch worlds live across 5 PBR realms, draft 12 mythic relics including Arcane Tether Core & Aether Pinions, and forge 7 permanent upgrades including Grapple Coil & Glide Pinions.',
   },
 ];
 
@@ -792,7 +792,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
         {/* Bottom Bar: Controls Hint + Vann Family Ventures LLC Legal Footer */}
         <footer className="flex shrink-0 flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-t border-white/10 bg-[#080504]/88 px-4 py-2 sm:px-7 text-[11px] text-[#FAF5EE]/55">
           <div className="truncate">
-            A/D Move · Space Double Jump · S Air Slam · Shift 360° Dash · Q Nova · C Chrono · Enter Start
+            A/D Move · Space Jump/Hold Glide · G / R-Click Tether · S Slam/Parry · Shift Dash · Q Nova · C Chrono · Gamepad Ready
           </div>
           <div className="pointer-events-auto flex items-center gap-2 shrink-0 text-[#FAF5EE]/70">
             <span>© 2026 Vann Family Ventures LLC. All rights reserved.</span>

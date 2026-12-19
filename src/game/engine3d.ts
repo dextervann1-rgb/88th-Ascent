@@ -252,6 +252,15 @@ export class AmberAscent3DEngine {
   private heroRig: HeroRig;
   private landingGuide: LandingGuideRig;
   private lockOnReticle: LockOnReticleRig;
+  private glideWingsGroup: THREE.Group;
+  private glideWingLeft: THREE.Mesh;
+  private glideWingRight: THREE.Mesh;
+  private parryDomeMesh: THREE.Mesh;
+  private parryDomeMat: THREE.MeshBasicMaterial;
+  private tetherBeamMesh: THREE.Mesh;
+  private tetherBeamMat: THREE.MeshBasicMaterial;
+  private tetherReticleGroup: THREE.Group;
+  private tetherReticleMat: THREE.MeshBasicMaterial;
   private abyssPlane: THREE.Group;
   private particleInstanced: THREE.InstancedMesh;
   private particles: PooledParticle[] = [];
@@ -321,7 +330,7 @@ export class AmberAscent3DEngine {
   private invincible = 0;
   private standingPlatId: number | null = null;
 
-  // Active abilities
+  // Active abilities & dynamic controls
   private dashTimer = 0;
   private dashCooldown = 0;
   private dashDirX = 1;
@@ -330,6 +339,30 @@ export class AmberAscent3DEngine {
   private chronoCooldown = 0;
   private fury = 0;
   private aegisAutoTimer = 0;
+
+  // Kinetic Tether (Grapple / Zip-Strike), Solar Glide Wings & Grounded Parry Pulse
+  private tetherTimer = 0;
+  private tetherCooldown = 0;
+  private tetherKind: 'none' | 'enemy' | 'ledge' = 'none';
+  private tetherTargetX = 0;
+  private tetherTargetY = 0;
+  private tetherEnemyId: number | null = null;
+  private tetherPreviewKind: 'none' | 'enemy' | 'ledge' = 'none';
+  private tethersUsed = 0;
+  private gliding = false;
+  private glideLiftTimer = 0;
+  private parryTimer = 0;
+  private parryCooldown = 0;
+  private smartAssist = true;
+  private pointerDownClientX = 0;
+  private pointerDownClientY = 0;
+  private pointerButton = 0;
+
+  // Hardware Gamepad state
+  private gamepadConnected = false;
+  private gpPrevButtons: boolean[] = [];
+  private gpAxisX = 0;
+  private gpJumpHeld = false;
 
   // Intelligent SpireDirector & progression
   private director = new SpireDirector();
@@ -543,6 +576,72 @@ export class AmberAscent3DEngine {
     this.lockOnReticle = createLockOnReticle();
     this.scene.add(this.lockOnReticle.group);
 
+    // 3D Solar Glide Wings (attached to Hero Rig back, dynamically fan open on hold-jump descent)
+    this.glideWingsGroup = new THREE.Group();
+    this.glideWingsGroup.position.set(0, 0.72, -0.26);
+    const wingGeo = new THREE.ConeGeometry(0.32, 1.35, 4);
+    wingGeo.rotateZ(Math.PI / 2);
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+      metalness: 0.4,
+      transparent: true,
+      opacity: 0.82,
+    });
+    this.glideWingLeft = new THREE.Mesh(wingGeo, wingMat);
+    this.glideWingLeft.position.set(-0.62, 0.08, 0);
+    this.glideWingLeft.rotation.z = 0.28;
+    this.glideWingRight = new THREE.Mesh(wingGeo, wingMat);
+    this.glideWingRight.position.set(0.62, 0.08, 0);
+    this.glideWingRight.rotation.z = Math.PI - 0.28;
+    this.glideWingsGroup.add(this.glideWingLeft, this.glideWingRight);
+    this.glideWingsGroup.scale.set(0.01, 0.01, 0.01);
+    this.glideWingsGroup.visible = false;
+    this.heroRig.bodyGroup.add(this.glideWingsGroup);
+
+    // 3D Grounded Solar Parry Dome (geodesic golden pulse shield)
+    this.parryDomeMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0,
+      wireframe: true,
+      depthWrite: false,
+    });
+    this.parryDomeMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.18, 1), this.parryDomeMat);
+    this.parryDomeMesh.position.set(0, 0.62, 0);
+    this.parryDomeMesh.visible = false;
+    this.heroRig.root.add(this.parryDomeMesh);
+
+    // 3D Kinetic Tether Energy Beam & Holographic Latch Reticle
+    this.tetherBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    this.tetherBeamMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.04, 1, 8),
+      this.tetherBeamMat
+    );
+    this.tetherBeamMesh.visible = false;
+    this.scene.add(this.tetherBeamMesh);
+
+    this.tetherReticleGroup = new THREE.Group();
+    this.tetherReticleMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const tRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.56, 4), this.tetherReticleMat);
+    const tInner = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 4), this.tetherReticleMat);
+    this.tetherReticleGroup.add(tRing, tInner);
+    this.tetherReticleGroup.visible = false;
+    this.scene.add(this.tetherReticleGroup);
+
     // Rising Molten Abyss Plane
     this.abyssPlane = createAbyssMagmaPlane(this.palette);
     this.abyssPlane.position.set(0, -6, 0);
@@ -637,6 +736,7 @@ export class AmberAscent3DEngine {
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    dom.addEventListener('contextmenu', this.handleCanvasContextMenu);
     window.addEventListener('pointermove', this.handleCanvasPointerMove);
     window.addEventListener('pointerup', this.handleCanvasPointerUp);
     dom.addEventListener('wheel', this.handleCanvasWheel, { passive: false });
@@ -658,6 +758,7 @@ export class AmberAscent3DEngine {
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    dom.removeEventListener('contextmenu', this.handleCanvasContextMenu);
     window.removeEventListener('pointermove', this.handleCanvasPointerMove);
     window.removeEventListener('pointerup', this.handleCanvasPointerUp);
     dom.removeEventListener('wheel', this.handleCanvasWheel);
@@ -678,6 +779,16 @@ export class AmberAscent3DEngine {
     this.lockOnReticle.ringInner.geometry.dispose();
     this.lockOnReticle.mat.dispose();
     (this.lockOnReticle.ringInner.material as THREE.Material).dispose();
+    this.glideWingLeft.geometry.dispose();
+    (this.glideWingLeft.material as THREE.Material).dispose();
+    this.parryDomeMesh.geometry.dispose();
+    this.parryDomeMat.dispose();
+    this.tetherBeamMesh.geometry.dispose();
+    this.tetherBeamMat.dispose();
+    this.tetherReticleGroup.children.forEach((child) => {
+      if (child instanceof THREE.Mesh) child.geometry.dispose();
+    });
+    this.tetherReticleMat.dispose();
     this.shockwaves.forEach((s) => s.mat.dispose());
     this.envRT?.dispose();
     disposeMaterialPalette(this.palette);
@@ -686,6 +797,10 @@ export class AmberAscent3DEngine {
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+  }
+
+  public setSmartAssist(enabled: boolean): void {
+    this.smartAssist = enabled;
   }
 
   public setProfile(profile: ProfileState): void {
@@ -1061,6 +1176,8 @@ export class AmberAscent3DEngine {
     this.sound.unlock();
     this.director.recordAbilityUse('slam', this.time);
     this.dashTimer = 0;
+    this.tetherTimer = 0;
+    this.gliding = false;
     this.slamActive = true;
     this.slamCooldown = 1.3;
     this.vy = -26.5;
@@ -1071,6 +1188,162 @@ export class AmberAscent3DEngine {
     this.targetFov = 54;
     this.sound.playMeteorSlamStart();
     this.spawnShockwave(this.px, this.py + 0.5, 0xff6b1a, 2.2);
+    this.emitHud(true);
+  }
+
+  /**
+   * Context-Aware Dynamic Action:
+   * Airborne -> Meteor Slam diving shockwave
+   * Grounded -> Solar Parry Pulse (reflects projectiles & stuns close threats!)
+   */
+  public triggerParryOrSlam(): void {
+    if (this.phase !== 'playing') return;
+    if (!this.onGround) {
+      this.triggerMeteorSlam();
+      return;
+    }
+    if (this.parryCooldown > 0 || this.parryTimer > 0) return;
+
+    this.sound.unlock();
+    const wingsLvl = this.profile.upgrades.wings ?? 0;
+    this.parryTimer = 0.34 + wingsLvl * 0.05;
+    this.parryCooldown = Math.max(0.85, 1.6 - wingsLvl * 0.18);
+    this.invincible = Math.max(this.invincible, this.parryTimer + 0.06);
+    this.scaleX = 1.24;
+    this.scaleY = 0.84;
+    this.sound.playParryPulse();
+    this.spawnShockwave(this.px, this.py + 0.65, 0xfde047, 3.0);
+    this.burstParticles(this.px, this.py + 0.65, 16, 0xfde047, 2.5, 8.5, -2);
+
+    // Immediately deflect nearby enemy projectiles into homing golden counter-bolts
+    let reflectedAny = false;
+    for (const pr of this.projectiles) {
+      if (pr.isDeflected || pr.life <= 0) continue;
+      const d = Math.hypot(pr.x - this.px, pr.y - (this.py + 0.6));
+      if (d <= 3.1) {
+        this.deflectProjectile(pr);
+        reflectedAny = true;
+      }
+    }
+    // Knock back & rattle nearby ground-level enemies
+    for (const enemy of this.enemies) {
+      if (!enemy.alive) continue;
+      const d = Math.hypot(enemy.x - this.px, enemy.y - (this.py + 0.6));
+      if (d <= 2.65) {
+        this.damageOrDefeatEnemy(enemy, 'dash', 1);
+        reflectedAny = true;
+      }
+    }
+    if (!reflectedAny) {
+      this.spawnPopup(this.px, this.py + 1.25, 'PARRY GUARD', '#FDE047', undefined, 0.92);
+    }
+    this.emitHud(true);
+  }
+
+  private getTetherReach(): number {
+    const tetherLvl = this.profile.upgrades.tether ?? 0;
+    return 11.2 + tetherLvl * 1.8 + (this.smartAssist ? 1.2 : 0);
+  }
+
+  private getTetherMaxCooldown(): number {
+    const tetherLvl = this.profile.upgrades.tether ?? 0;
+    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
+    return 3.2 * Math.pow(0.86, tetherLvl) * chronoRelic;
+  }
+
+  private findTetherTarget(): {
+    kind: 'enemy' | 'ledge';
+    x: number;
+    y: number;
+    enemyId: number | null;
+  } | null {
+    const reach = this.getTetherReach();
+    let bestEnemy: EnemyEntity | null = null;
+    let bestEnemyScore = -Infinity;
+
+    // 1. Priority enemy target (prefer targets slightly above or ahead)
+    for (const enemy of this.enemies) {
+      if (!enemy.alive) continue;
+      const dx = enemy.x - this.px;
+      const dy = enemy.y - (this.py + 0.6);
+      const dist = Math.hypot(dx, dy);
+      if (dist > reach || dist < 1.2) continue;
+      if (dy < -2.2) continue;
+      const priority =
+        enemy.archetype === 'sovereign_boss'
+          ? 7.0
+          : enemy.archetype === 'warden'
+            ? 5.2
+            : 2.2;
+      const dirBonus = Math.sign(dx) === this.facing || Math.abs(dx) < 1.5 ? 1.4 : 0;
+      const upBonus = dy > 0 ? 1.2 : 0;
+      const sc = priority + dirBonus + upBonus - dist * 0.32;
+      if (sc > bestEnemyScore) {
+        bestEnemyScore = sc;
+        bestEnemy = enemy;
+      }
+    }
+    if (bestEnemy) {
+      return { kind: 'enemy', x: bestEnemy.x, y: bestEnemy.y, enemyId: bestEnemy.id };
+    }
+
+    // 2. Fallback: Best reachable non-spike platform ledge above hero
+    let bestPlat: PlatformEntity | null = null;
+    let bestPlatScore = -Infinity;
+    for (const pl of this.platforms) {
+      if (pl.kind === 'spike') continue;
+      if (pl.kind === 'crumble' && pl.crumbleState === 'gone') continue;
+      const dx = pl.x - this.px;
+      const dy = pl.y - this.py;
+      if (dy < 1.6 || dy > reach * 0.95) continue;
+      const dist = Math.hypot(dx, dy);
+      if (dist > reach) continue;
+      const kindBonus = pl.kind === 'bounce' ? 2.4 : pl.kind === 'shrine' ? 3.2 : 0.8;
+      const dirBonus = Math.sign(dx) === this.facing || Math.abs(dx) < 1.6 ? 1.1 : 0;
+      const sc = dy * 0.65 + kindBonus + dirBonus - Math.abs(dx) * 0.35;
+      if (sc > bestPlatScore) {
+        bestPlatScore = sc;
+        bestPlat = pl;
+      }
+    }
+    if (bestPlat) {
+      return { kind: 'ledge', x: bestPlat.x, y: bestPlat.y + 0.35, enemyId: null };
+    }
+    return null;
+  }
+
+  public triggerTether(): void {
+    if (this.phase !== 'playing') return;
+    if (this.tetherCooldown > 0 || this.tetherTimer > 0) return;
+
+    const target = this.findTetherTarget();
+    if (!target) return;
+
+    this.sound.unlock();
+    this.slamActive = false;
+    this.dashTimer = 0;
+    this.gliding = false;
+    this.tetherTimer = 0.24;
+    this.tetherCooldown = this.getTetherMaxCooldown();
+    this.tetherKind = target.kind;
+    this.tetherTargetX = target.x;
+    this.tetherTargetY = target.y;
+    this.tetherEnemyId = target.enemyId;
+    this.tethersUsed += 1;
+    this.invincible = Math.max(this.invincible, 0.38);
+
+    if (target.x !== this.px) {
+      this.facing = target.x >= this.px ? 1 : -1;
+    }
+    if (this.hasRelic('tether_overcharge')) {
+      this.dashCooldown = 0;
+    }
+
+    this.targetFov = 57;
+    this.addShake(0.28);
+    this.sound.playTetherFire();
+    this.spawnShockwave(target.x, target.y, 0x22d3ee, 2.5);
+    this.burstParticles(target.x, target.y, 16, 0x22d3ee, 2.5, 9, -2);
     this.emitHud(true);
   }
 
@@ -1231,10 +1504,17 @@ export class AmberAscent3DEngine {
     this.input.jumpHeld = nextJump;
   }
 
+  private handleCanvasContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private handleCanvasPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.button !== 2) return;
     if (this.phase !== 'playing' && this.phase !== 'title') return;
     this.pointerOrbitActive = true;
+    this.pointerButton = e.button;
+    this.pointerDownClientX = e.clientX;
+    this.pointerDownClientY = e.clientY;
     this.pointerLastX = e.clientX;
     this.pointerLastY = e.clientY;
   };
@@ -1253,7 +1533,15 @@ export class AmberAscent3DEngine {
     }
   };
 
-  private handleCanvasPointerUp = (): void => {
+  private handleCanvasPointerUp = (e: PointerEvent): void => {
+    if (
+      this.pointerOrbitActive &&
+      this.pointerButton === 2 &&
+      this.phase === 'playing' &&
+      Math.hypot(e.clientX - this.pointerDownClientX, e.clientY - this.pointerDownClientY) < 12
+    ) {
+      this.triggerTether();
+    }
     this.pointerOrbitActive = false;
   };
 
@@ -1372,6 +1660,11 @@ export class AmberAscent3DEngine {
 
     this.sound.unlock();
     if (!e.repeat) {
+      if (key === 'g' || key === 'tab') {
+        e.preventDefault();
+        this.triggerTether();
+        return;
+      }
       if (key === 'shift' || key === 'e' || key === 'k') {
         this.triggerDash();
         return;
@@ -1384,8 +1677,8 @@ export class AmberAscent3DEngine {
         this.triggerChrono();
         return;
       }
-      if ((key === 's' || key === 'arrowdown') && !this.onGround) {
-        this.triggerMeteorSlam();
+      if (key === 's' || key === 'arrowdown') {
+        this.triggerParryOrSlam();
       }
     }
 
@@ -1459,6 +1752,19 @@ export class AmberAscent3DEngine {
     this.dashCooldown = 0;
     this.chronoTimer = 0;
     this.chronoCooldown = 0;
+    this.tetherTimer = 0;
+    this.tetherCooldown = 0;
+    this.tetherKind = 'none';
+    this.tetherEnemyId = null;
+    this.tetherPreviewKind = 'none';
+    this.tethersUsed = 0;
+    this.gliding = false;
+    this.glideLiftTimer = 0;
+    this.parryTimer = 0;
+    this.parryCooldown = 0;
+    this.tetherBeamMesh.visible = false;
+    this.tetherReticleGroup.visible = false;
+    this.parryDomeMesh.visible = false;
     const trialFuryBonus = this.trial === 'solar_blitz' ? 40 : 0;
     this.fury = Math.min(
       100,
@@ -1944,6 +2250,7 @@ export class AmberAscent3DEngine {
     const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
     this.time += dt;
+    this.pollGamepad(dt);
 
     if (!this.contextLost) {
       if (this.phase === 'title') {
@@ -1965,6 +2272,82 @@ export class AmberAscent3DEngine {
 
     this.scheduleNextFrame();
   };
+
+  private pollGamepad(dt: number): void {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    let gp: Gamepad | null = null;
+    try {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i]!.connected) {
+          gp = pads[i];
+          break;
+        }
+      }
+    } catch {
+      return;
+    }
+
+    const wasConnected = this.gamepadConnected;
+    this.gamepadConnected = gp !== null;
+    if (!gp) {
+      if (wasConnected) {
+        this.gpAxisX = 0;
+        this.gpJumpHeld = false;
+        this.gpPrevButtons = [];
+      }
+      return;
+    }
+
+    const pressed = (idx: number) => Boolean(gp!.buttons[idx]?.pressed);
+    const justPressed = (idx: number) => pressed(idx) && !this.gpPrevButtons[idx];
+
+    // Start / Menu button toggles Pause
+    if (justPressed(9) && (this.phase === 'playing' || this.phase === 'paused')) {
+      this.togglePause();
+    }
+
+    if (this.phase === 'playing') {
+      // Left Stick X + D-Pad Left/Right
+      const rawLx = gp.axes[0] ?? 0;
+      const dpadX = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
+      this.gpAxisX = dpadX !== 0 ? dpadX : Math.abs(rawLx) > 0.16 ? rawLx : 0;
+
+      // Right Stick -> Smooth 360° Camera Orbit
+      const rx = gp.axes[2] ?? 0;
+      const ry = gp.axes[3] ?? 0;
+      if (Math.hypot(rx, ry) > 0.18) {
+        this.adjustOrbit(-rx * 2.4 * dt, ry * 1.15 * dt);
+      }
+
+      // Jump / Hold to Solar Glide (A / Cross)
+      const nextGpJump = pressed(0);
+      if (nextGpJump && !this.gpJumpHeld) {
+        this.input.jumpJustPressed = true;
+      } else if (!nextGpJump && this.gpJumpHeld) {
+        this.input.jumpJustReleased = true;
+      }
+      this.gpJumpHeld = nextGpJump;
+      this.input.jumpHeld =
+        this.keyState.jump ||
+        this.touchState.jump ||
+        this.analogStick.jumpLatched ||
+        this.gpJumpHeld;
+
+      // B / Circle -> Context Slam / Grounded Parry
+      if (justPressed(1)) this.triggerParryOrSlam();
+      // X / Square or RB -> Solar Dash
+      if (justPressed(2) || justPressed(5)) this.triggerDash();
+      // Y / Triangle -> Ember Nova
+      if (justPressed(3)) this.triggerNova();
+      // LB or LT -> Kinetic Tether Grapple
+      if (justPressed(4) || justPressed(6)) this.triggerTether();
+      // RT -> Chrono Slow
+      if (justPressed(7)) this.triggerChrono();
+    }
+
+    this.gpPrevButtons = gp.buttons.map((b) => b.pressed);
+  }
 
   private updateTitleScene(dt: number): void {
     // Cinematic slow pan & 360° user-draggable orbit around the living 3D obsidian spire!
@@ -2053,6 +2436,9 @@ export class AmberAscent3DEngine {
     if (this.chronoCooldown > 0) this.chronoCooldown = Math.max(0, this.chronoCooldown - dt);
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.slamCooldown > 0) this.slamCooldown = Math.max(0, this.slamCooldown - dt);
+    if (this.tetherCooldown > 0) this.tetherCooldown = Math.max(0, this.tetherCooldown - dt);
+    if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    if (this.parryTimer > 0) this.parryTimer = Math.max(0, this.parryTimer - dt);
 
     // Dynamic escalating Threat Level (1..12) across 88 floors + SpireDirector Flow Pacing
     const trialThreatBoost =
@@ -2141,12 +2527,82 @@ export class AmberAscent3DEngine {
       }
     }
 
-    // 2. Player movement, 360° Solar Dash, Double Jump, Wall-Slide & Meteor Slam
+    // 2. Player movement, Kinetic Tether, 360° Solar Dash, Double Jump, Solar Glide, Wall-Slide & Meteor Slam
     const prevY = this.py;
     const prevVy = this.vy;
     this.wallSliding = false;
+    const wasGliding = this.gliding;
+    this.gliding = false;
 
-    if (this.dashTimer > 0) {
+    if (this.tetherTimer > 0) {
+      // High-speed Kinetic Tether zip-pull to enemy or upper ledge
+      this.tetherTimer -= dt;
+      if (this.tetherKind === 'enemy' && this.tetherEnemyId !== null) {
+        const tgt = this.enemies.find((e) => e.id === this.tetherEnemyId && e.alive);
+        if (tgt) {
+          this.tetherTargetX = tgt.x;
+          this.tetherTargetY = tgt.y;
+        }
+      }
+      const dx = this.tetherTargetX - this.px;
+      const dy = this.tetherTargetY - (this.py + 0.55);
+      const dist = Math.hypot(dx, dy);
+      const pullSpeed = 29.0;
+      if (dist > 0.35) {
+        this.vx = (dx / dist) * pullSpeed;
+        this.vy = (dy / dist) * pullSpeed;
+        this.px = clamp(this.px + this.vx * dt, -PLAY_LIMIT_X, PLAY_LIMIT_X);
+        this.py += this.vy * dt;
+      }
+      this.onGround = false;
+      this.spawnParticle(
+        this.px,
+        this.py + 0.6,
+        0,
+        -this.vx * 0.14,
+        -this.vy * 0.14,
+        0,
+        0x22d3ee,
+        1.3,
+        0.24,
+        -2
+      );
+      if (dist <= 1.05 || this.tetherTimer <= 0) {
+        this.tetherTimer = 0;
+        this.jumpsUsed = 0;
+        this.targetFov = 48;
+        if (this.tetherKind === 'enemy') {
+          const tgt = this.enemies.find((e) => e.id === this.tetherEnemyId && e.alive);
+          if (tgt) {
+            this.damageOrDefeatEnemy(tgt, 'dash', 2);
+            this.rewardStyle(65, tgt.x, tgt.y + 0.9);
+            this.spawnPopup(tgt.x, tgt.y + 0.9, 'TETHER STRIKE!', '#22D3EE', '+AIR RESET', 1.12);
+            this.spawnShockwave(tgt.x, tgt.y, 0x22d3ee, 3.4);
+            this.burstParticles(tgt.x, tgt.y, 20, 0x22d3ee, 3, 11, -4);
+            if (this.hasRelic('tether_overcharge')) {
+              for (const other of this.enemies) {
+                if (!other.alive || other.id === tgt.id) continue;
+                if (Math.hypot(other.x - tgt.x, other.y - tgt.y) <= 4.6) {
+                  this.damageOrDefeatEnemy(other, 'dash', 1);
+                  this.spawnShockwave(other.x, other.y, 0x38bdf8, 2.2);
+                }
+              }
+            }
+          }
+          this.vy = 15.8;
+          this.vx *= 0.35;
+        } else {
+          this.py = Math.max(this.py, this.tetherTargetY - 0.15);
+          this.vy = 11.4;
+          this.vx *= 0.32;
+          this.rewardStyle(32, this.px, this.py + 0.9);
+          this.spawnPopup(this.px, this.py + 1.0, 'TETHER VAULT!', '#22D3EE', undefined, 1.0);
+          this.sound.playLedgeVault();
+        }
+        this.tetherKind = 'none';
+        this.tetherEnemyId = null;
+      }
+    } else if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       const dashSpeed = 24.5 * this.dashBoostMult;
       this.vx = this.dashDirX * dashSpeed;
@@ -2191,12 +2647,32 @@ export class AmberAscent3DEngine {
         -2
       );
     } else {
-      // Agile platforming with smooth analog stick OR crisp keyboard/touch steering
+      // Agile platforming with smooth analog stick, gamepad OR crisp keyboard/touch steering
+      const wingsLvl = this.profile.upgrades.wings ?? 0;
+      const canGlide =
+        !this.onGround &&
+        this.vy < -0.6 &&
+        this.input.jumpHeld &&
+        this.jumpsUsed >= 1 &&
+        !this.wallSliding;
+      if (canGlide) {
+        this.gliding = true;
+        if (!wasGliding) {
+          this.glideLiftTimer = this.hasRelic('aether_pinions') ? 0.45 : 0;
+          this.sound.playGlideOpen();
+        }
+      }
+
       const striderAirMult = this.heroClass === 'strider' && !this.onGround ? 1.18 : 1.0;
-      const accel = (this.onGround ? GROUND_ACCEL : AIR_ACCEL) * striderAirMult;
+      const glideAirBoost = this.gliding
+        ? 1.4 + wingsLvl * 0.18 + (this.hasRelic('aether_pinions') ? 0.45 : 0)
+        : 1.0;
+      const accel = (this.onGround ? GROUND_ACCEL : AIR_ACCEL) * striderAirMult * glideAirBoost;
       let moveAxis = 0;
       if (Math.abs(this.input.analogX) > 0.05) {
         moveAxis = this.input.analogX;
+      } else if (Math.abs(this.gpAxisX) > 0.08) {
+        moveAxis = this.gpAxisX;
       } else if (this.input.left && !this.input.right) {
         moveAxis = -1;
       } else if (this.input.right && !this.input.left) {
@@ -2328,6 +2804,29 @@ export class AmberAscent3DEngine {
 
       const effGrav = GRAVITY * gravMult;
       this.vy = Math.max(-MAX_FALL, this.vy - effGrav * pDt);
+      if (this.gliding) {
+        const glideMaxFall = -(3.8 - Math.min(1.5, wingsLvl * 0.45));
+        if (this.glideLiftTimer > 0) {
+          this.glideLiftTimer = Math.max(0, this.glideLiftTimer - dt);
+          this.vy = Math.max(this.vy, 1.2);
+        } else {
+          this.vy = Math.max(this.vy, glideMaxFall);
+        }
+        if (Math.random() < 0.45) {
+          this.spawnParticle(
+            this.px + rand(-0.65, 0.65),
+            this.py + 0.72,
+            -0.25,
+            -this.vx * 0.12,
+            rand(0.4, 1.8),
+            0,
+            0x38bdf8,
+            0.78,
+            0.26,
+            -2
+          );
+        }
+      }
       this.px = clamp(this.px + this.vx * pDt, -PLAY_LIMIT_X, PLAY_LIMIT_X);
       this.py += this.vy * pDt;
     }
@@ -2409,6 +2908,37 @@ export class AmberAscent3DEngine {
             }
             break;
           }
+        }
+      }
+    }
+
+    // Smart Assist Ledge-Mantle Forgiveness: softly vaults near-miss shoulder clips onto ledges
+    if (
+      this.smartAssist &&
+      !this.onGround &&
+      this.dashTimer <= 0 &&
+      this.tetherTimer <= 0 &&
+      !this.slamActive &&
+      this.vy < 3.6 &&
+      this.vy > -10.5
+    ) {
+      for (const pl of this.platforms) {
+        if (pl.kind === 'spike') continue;
+        if (pl.kind === 'crumble' && pl.crumbleState === 'gone') continue;
+        const edgeDist = Math.abs(this.px - pl.x);
+        const insideEdge = edgeDist >= pl.w / 2 - 0.15 && edgeDist <= pl.w / 2 + 0.48;
+        const nearTop = this.py < pl.y - 0.12 && this.py >= pl.y - 0.72;
+        const steeringToward = Math.sign(pl.x - this.px) === Math.sign(this.vx) || Math.abs(this.vx) < 0.8;
+        if (insideEdge && nearTop && steeringToward) {
+          this.py = pl.y + 0.08;
+          this.px = pl.x + Math.sign(this.px - pl.x) * Math.max(0, pl.w / 2 - 0.18);
+          this.vy = 7.4;
+          this.jumpsUsed = 0;
+          this.scaleX = 0.82;
+          this.scaleY = 1.24;
+          this.sound.playLedgeVault();
+          this.burstParticles(this.px, pl.y + 0.1, 8, 0x38bdf8, 1.5, 5, -6);
+          break;
         }
       }
     }
@@ -3225,8 +3755,11 @@ export class AmberAscent3DEngine {
       }
 
       const projDist = Math.hypot(this.px - pr.x, this.py + 0.55 - pr.y);
-      if (projDist < 0.72) {
-        if (this.dashTimer > 0 || this.slamActive) {
+      if (this.parryTimer > 0 && projDist < 2.25) {
+        // Active Grounded Solar Parry Pulse deflects projectiles generously
+        this.deflectProjectile(pr);
+      } else if (projDist < 0.72) {
+        if (this.dashTimer > 0 || this.slamActive || this.tetherTimer > 0) {
           // SOLAR PARRY: convert enemy projectile into a golden homing counter-bolt!
           this.deflectProjectile(pr);
         } else {
@@ -3706,6 +4239,7 @@ export class AmberAscent3DEngine {
         enemiesCrushed: this.enemiesCrushed,
         wardensSlain: this.wardensSlain,
         slamsLanded: this.slamsLanded,
+        tethersUsed: this.tethersUsed,
         maxCombo: this.maxComboReached,
         novasUsed: this.novasUsed,
         trialMultiplier: this.getTrialMultiplier(),
@@ -3749,6 +4283,7 @@ export class AmberAscent3DEngine {
         enemiesCrushed: this.enemiesCrushed,
         wardensSlain: this.wardensSlain,
         slamsLanded: this.slamsLanded,
+        tethersUsed: this.tethersUsed,
         maxCombo: this.maxComboReached,
         novasUsed: this.novasUsed,
         trialMultiplier: this.getTrialMultiplier(),
@@ -3945,6 +4480,61 @@ export class AmberAscent3DEngine {
       this.lockOnReticle.mat.color.setHex(this.dashCooldown <= 0.01 ? 0xfde047 : 0x38bdf8);
     } else {
       this.lockOnReticle.group.visible = false;
+    }
+
+    // Animate 3D Solar Glide Wings (fan open smoothly while gliding)
+    const targetWingScale = this.gliding ? 1.05 : 0.01;
+    const nextWingScale = THREE.MathUtils.damp(this.glideWingsGroup.scale.x, targetWingScale, 14, dt);
+    this.glideWingsGroup.scale.set(nextWingScale, nextWingScale, nextWingScale);
+    this.glideWingsGroup.visible = nextWingScale > 0.04;
+    if (this.glideWingsGroup.visible) {
+      const flutter = Math.sin(this.time * 16) * 0.09;
+      this.glideWingLeft.rotation.z = 0.25 + flutter;
+      this.glideWingRight.rotation.z = Math.PI - 0.25 - flutter;
+    }
+
+    // Animate 3D Grounded Solar Parry Dome
+    if (this.parryTimer > 0) {
+      this.parryDomeMesh.visible = true;
+      const pulse = 1 + (0.34 - Math.min(0.34, this.parryTimer)) * 1.4;
+      this.parryDomeMesh.scale.setScalar(pulse);
+      this.parryDomeMesh.rotation.y += dt * 7;
+      this.parryDomeMesh.rotation.x += dt * 4;
+      this.parryDomeMat.opacity = clamp(this.parryTimer * 2.4, 0.15, 0.78);
+    } else {
+      this.parryDomeMesh.visible = false;
+    }
+
+    // Animate 3D Kinetic Tether Energy Beam & Holographic Target Reticle
+    if (this.tetherTimer > 0) {
+      this.tetherBeamMesh.visible = true;
+      const sx = this.px;
+      const sy = this.py + 0.65;
+      const ex = this.tetherTargetX;
+      const ey = this.tetherTargetY;
+      const len = Math.max(0.1, Math.hypot(ex - sx, ey - sy));
+      this.tetherBeamMesh.position.set((sx + ex) * 0.5, (sy + ey) * 0.5, 0.15);
+      this.tetherBeamMesh.scale.set(1, len, 1);
+      this.tetherBeamMesh.rotation.z = Math.atan2(ey - sy, ex - sx) - Math.PI / 2;
+      this.tetherReticleGroup.visible = false;
+      this.tetherPreviewKind = this.tetherKind;
+    } else {
+      this.tetherBeamMesh.visible = false;
+      const tetherPreview =
+        this.phase === 'playing' && this.tetherCooldown <= 0.45 ? this.findTetherTarget() : null;
+      this.tetherPreviewKind = tetherPreview ? tetherPreview.kind : 'none';
+      if (tetherPreview) {
+        this.tetherReticleGroup.visible = true;
+        this.tetherReticleGroup.position.set(tetherPreview.x, tetherPreview.y, 0.28);
+        this.tetherReticleGroup.rotation.z += dt * 2.6;
+        const ready = this.tetherCooldown <= 0.01;
+        this.tetherReticleMat.color.setHex(
+          tetherPreview.kind === 'enemy' ? (ready ? 0x22d3ee : 0x38bdf8) : ready ? 0x34d399 : 0x67e8f9
+        );
+        this.tetherReticleMat.opacity = ready ? 0.85 : 0.35;
+      } else {
+        this.tetherReticleGroup.visible = false;
+      }
     }
 
     // Dynamic sky tint during Chrono Slow, Arcane Eclipse, or Eclipse Shroud Zone Mutator
@@ -4357,9 +4947,22 @@ export class AmberAscent3DEngine {
       activeSynergy: this.director.getActiveSynergy(),
       jumpsRemaining,
       maxJumps,
+      onGround: this.onGround,
+      gliding: this.gliding,
       wallSliding: this.wallSliding,
       slamActive: this.slamActive,
       slamCooldown: Number(this.slamCooldown.toFixed(1)),
+      parryActive: this.parryTimer > 0,
+      parryCooldown: Number(this.parryCooldown.toFixed(1)),
+      parryMaxCooldown: Number(
+        Math.max(0.85, 1.6 - (this.profile.upgrades.wings ?? 0) * 0.18).toFixed(2)
+      ),
+      tetherActive: this.tetherTimer > 0,
+      tetherCooldown: Number(this.tetherCooldown.toFixed(1)),
+      tetherMaxCooldown: Number(this.getTetherMaxCooldown().toFixed(1)),
+      tetherTargetKind: this.tetherPreviewKind,
+      tethersUsed: this.tethersUsed,
+      gamepadConnected: this.gamepadConnected,
       abyssDanger,
       magmaDistanceMeters: Number(magmaDist.toFixed(1)),
       magmaPressurePct,

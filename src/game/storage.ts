@@ -1,6 +1,9 @@
 import {
   CONTRACTS,
+  CONTROLS_STORAGE_KEY,
   ContractDef,
+  ControlSettings,
+  DEFAULT_CONTROL_SETTINGS,
   GameMode,
   HERO_CLASSES,
   HeroClassId,
@@ -13,6 +16,56 @@ import {
   StyleRank,
   UpgradeId,
 } from './types';
+
+export function loadControlSettings(): ControlSettings {
+  try {
+    const raw = window.localStorage.getItem(CONTROLS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CONTROL_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<ControlSettings>;
+    const layout =
+      parsed.layout === 'radial' || parsed.layout === 'dock' || parsed.layout === 'zen'
+        ? parsed.layout
+        : DEFAULT_CONTROL_SETTINGS.layout;
+    const handedness =
+      parsed.handedness === 'left' || parsed.handedness === 'right'
+        ? parsed.handedness
+        : DEFAULT_CONTROL_SETTINGS.handedness;
+    return {
+      layout,
+      handedness,
+      scale:
+        typeof parsed.scale === 'number'
+          ? Math.max(0.85, Math.min(1.25, parsed.scale))
+          : DEFAULT_CONTROL_SETTINGS.scale,
+      opacity:
+        typeof parsed.opacity === 'number'
+          ? Math.max(0.45, Math.min(1, parsed.opacity))
+          : DEFAULT_CONTROL_SETTINGS.opacity,
+      floatingStick:
+        typeof parsed.floatingStick === 'boolean'
+          ? parsed.floatingStick
+          : DEFAULT_CONTROL_SETTINGS.floatingStick,
+      smartAssist:
+        typeof parsed.smartAssist === 'boolean'
+          ? parsed.smartAssist
+          : DEFAULT_CONTROL_SETTINGS.smartAssist,
+      flickToDash:
+        typeof parsed.flickToDash === 'boolean'
+          ? parsed.flickToDash
+          : DEFAULT_CONTROL_SETTINGS.flickToDash,
+    };
+  } catch {
+    return { ...DEFAULT_CONTROL_SETTINGS };
+  }
+}
+
+export function saveControlSettings(settings: ControlSettings): void {
+  try {
+    window.localStorage.setItem(CONTROLS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function getTodayDateKey(): string {
   const now = new Date();
@@ -40,6 +93,8 @@ export function getDefaultProfile(): ProfileState {
       magnet: 0,
       crucible: 0,
       fortune: 0,
+      tether: 0,
+      wings: 0,
     },
     completedContracts: [],
     dailyBestDate: '',
@@ -151,6 +206,7 @@ export interface RunSummaryInput {
   enemiesCrushed: number;
   wardensSlain: number;
   slamsLanded: number;
+  tethersUsed?: number;
   maxCombo: number;
   novasUsed: number;
   trialMultiplier: number;
@@ -181,6 +237,7 @@ export function commitRunToProfile(
     if (contract.metric === 'score' && summary.score >= contract.target) met = true;
     if (contract.metric === 'wardens' && summary.wardensSlain >= contract.target) met = true;
     if (contract.metric === 'slams' && summary.slamsLanded >= contract.target) met = true;
+    if (contract.metric === 'tethers' && (summary.tethersUsed ?? 0) >= contract.target) met = true;
 
     if (met) {
       newlyCompleted.push(contract);

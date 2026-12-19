@@ -10,12 +10,15 @@ import { SoundEngine } from './game/audio';
 import { AmberAscent3DEngine } from './game/engine3d';
 import {
   getTodayDateKey,
+  loadControlSettings,
   loadProfile,
   purchaseUpgrade,
+  saveControlSettings,
   selectHeroClass,
   unlockOrSelectRealm,
 } from './game/storage';
 import {
+  ControlSettings,
   GameMode,
   HeroClassId,
   HudSnapshot,
@@ -61,9 +64,20 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     activeSynergy: null,
     jumpsRemaining: 2,
     maxJumps: 2,
+    onGround: true,
+    gliding: false,
     wallSliding: false,
     slamActive: false,
     slamCooldown: 0,
+    parryActive: false,
+    parryCooldown: 0,
+    parryMaxCooldown: 1.6,
+    tetherActive: false,
+    tetherCooldown: 0,
+    tetherMaxCooldown: 3.2,
+    tetherTargetKind: 'none',
+    tethersUsed: 0,
+    gamepadConnected: false,
     abyssDanger: false,
     magmaDistanceMeters: 9.6,
     magmaPressurePct: 18,
@@ -111,6 +125,9 @@ export default function App() {
   const soundRef = useRef<SoundEngine | null>(null);
 
   const [profile, setProfile] = useState<ProfileState>(() => loadProfile());
+  const [controlSettings, setControlSettings] = useState<ControlSettings>(() =>
+    loadControlSettings()
+  );
   const [hud, setHud] = useState<HudSnapshot>(() => createInitialHud(loadProfile()));
   const [muted, setMuted] = useState<boolean>(false);
   const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
@@ -121,7 +138,9 @@ export default function App() {
     if (!container) return;
 
     const initialProfile = loadProfile();
+    const initialControls = loadControlSettings();
     setProfile(initialProfile);
+    setControlSettings(initialControls);
 
     const sound = new SoundEngine();
     soundRef.current = sound;
@@ -135,6 +154,7 @@ export default function App() {
       (snapshot) => setHud(snapshot),
       (updatedProfile) => setProfile(updatedProfile)
     );
+    engine.setSmartAssist(initialControls.smartAssist);
     engineRef.current = engine;
     engine.start();
 
@@ -214,8 +234,18 @@ export default function App() {
     engineRef.current?.setJumpButtonHeld(pressed);
   }, []);
 
-  const handleTriggerSlam = useCallback(() => {
-    engineRef.current?.triggerMeteorSlam();
+  const handleTriggerParryOrSlam = useCallback(() => {
+    engineRef.current?.triggerParryOrSlam();
+  }, []);
+
+  const handleTriggerTether = useCallback(() => {
+    engineRef.current?.triggerTether();
+  }, []);
+
+  const handleUpdateControlSettings = useCallback((next: ControlSettings) => {
+    setControlSettings(next);
+    saveControlSettings(next);
+    engineRef.current?.setSmartAssist(next.smartAssist);
   }, []);
 
   const handleTriggerDash = useCallback(() => {
@@ -295,18 +325,21 @@ export default function App() {
       {/* Isolated WebGL Three.js Mount Container (drag to orbit 360°, scroll to zoom) */}
       <div ref={mountRef} className="fixed inset-0 z-0 h-full w-full" />
 
-      {/* Active Gameplay HUD with Multifunctional 360° Joystick & Tactical Dock */}
+      {/* Active Gameplay HUD with Dynamic Radial Arc, Control Studio & 360° Joystick */}
       {hud.phase === 'playing' && (
         <GameHud
           hud={hud}
           muted={muted}
           musicEnabled={musicEnabled}
+          controlSettings={controlSettings}
+          onUpdateControlSettings={handleUpdateControlSettings}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
           onTogglePause={handleTogglePause}
           onAnalogMove={handleAnalogMove}
           onJumpButtonHeld={handleJumpButtonHeld}
-          onTriggerSlam={handleTriggerSlam}
+          onTriggerParryOrSlam={handleTriggerParryOrSlam}
+          onTriggerTether={handleTriggerTether}
           onTriggerDash={handleTriggerDash}
           onTriggerNova={handleTriggerNova}
           onTriggerChrono={handleTriggerChrono}
