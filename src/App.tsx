@@ -10,9 +10,12 @@ import { SoundEngine } from './game/audio';
 import { AmberAscent3DEngine } from './game/engine3d';
 import {
   getTodayDateKey,
+  importProfileJson,
   loadControlSettings,
   loadProfile,
   purchaseUpgrade,
+  refundAllUpgrades,
+  resetProfile,
   saveControlSettings,
   selectHeroClass,
   unlockOrSelectRealm,
@@ -52,7 +55,8 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     altitudeMeters: 0,
     combo: 0,
     feverActive: false,
-    fury: Math.min(100, (profile.upgrades.crucible ?? 0) * 20),
+    fury: Math.min(100, (profile.upgrades.crucible ?? 0) * 15),
+    novaCost: (profile.upgrades.crucible ?? 0) >= 5 ? 25 : 35,
     flowScore: 36,
     flowBand: 'Calm',
     styleRank: 'D',
@@ -62,6 +66,8 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     clutchActive: false,
     popups: [],
     activeSynergy: null,
+    activeDirective: null,
+    directivesCompleted: 0,
     jumpsRemaining: 2,
     maxJumps: 2,
     onGround: true,
@@ -131,6 +137,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(() => createInitialHud(loadProfile()));
   const [muted, setMuted] = useState<boolean>(false);
   const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   // Mount Three.js 3D WebGL engine once inside isolated container
   useEffect(() => {
@@ -147,16 +154,27 @@ export default function App() {
     setMuted(sound.isMuted());
     setMusicEnabled(sound.isMusicEnabled());
 
-    const engine = new AmberAscent3DEngine(
-      container,
-      sound,
-      initialProfile,
-      (snapshot) => setHud(snapshot),
-      (updatedProfile) => setProfile(updatedProfile)
-    );
-    engine.setSmartAssist(initialControls.smartAssist);
-    engineRef.current = engine;
-    engine.start();
+    let engine: AmberAscent3DEngine | null = null;
+    try {
+      engine = new AmberAscent3DEngine(
+        container,
+        sound,
+        initialProfile,
+        (snapshot) => setHud(snapshot),
+        (updatedProfile) => setProfile(updatedProfile)
+      );
+      engine.setSmartAssist(initialControls.smartAssist);
+      engine.setReducedShake(initialControls.reducedShake);
+      engineRef.current = engine;
+      engine.start();
+    } catch (err) {
+      setWebglError(
+        err instanceof Error
+          ? err.message
+          : '3D graphics acceleration (WebGL) is unavailable in this browser session.'
+      );
+      return;
+    }
 
     const onKeyMuteSync = (e: KeyboardEvent) => {
       if (e.code === 'KeyM') {
@@ -168,7 +186,7 @@ export default function App() {
 
     return () => {
       window.removeEventListener('keydown', onKeyMuteSync);
-      engine.destroy();
+      engine?.destroy();
       engineRef.current = null;
       soundRef.current = null;
     };
@@ -242,10 +260,19 @@ export default function App() {
     engineRef.current?.triggerTether();
   }, []);
 
+  const handleTriggerSmartMobility = useCallback(() => {
+    engineRef.current?.triggerSmartMobility();
+  }, []);
+
+  const handleTriggerSmartUltimate = useCallback(() => {
+    engineRef.current?.triggerSmartUltimate();
+  }, []);
+
   const handleUpdateControlSettings = useCallback((next: ControlSettings) => {
     setControlSettings(next);
     saveControlSettings(next);
     engineRef.current?.setSmartAssist(next.smartAssist);
+    engineRef.current?.setReducedShake(next.reducedShake);
   }, []);
 
   const handleTriggerDash = useCallback(() => {
@@ -320,15 +347,67 @@ export default function App() {
     [profile]
   );
 
+  const handleRefundUpgrades = useCallback(() => {
+    const updated = refundAllUpgrades(profile);
+    if (!updated) return;
+    setProfile(updated);
+    engineRef.current?.setProfile(updated);
+    soundRef.current?.unlock();
+    soundRef.current?.playUiClick();
+  }, [profile]);
+
+  const handleImportProfile = useCallback((rawJson: string): boolean => {
+    const restored = importProfileJson(rawJson);
+    if (!restored) return false;
+    setProfile(restored);
+    engineRef.current?.setProfile(restored);
+    soundRef.current?.unlock();
+    soundRef.current?.playUpgradeBuy();
+    return true;
+  }, []);
+
+  const handleResetProfile = useCallback(() => {
+    const fresh = resetProfile();
+    setProfile(fresh);
+    engineRef.current?.setProfile(fresh);
+    soundRef.current?.unlock();
+    soundRef.current?.playUiClick();
+  }, []);
+
+  if (webglError) {
+    return (
+      <main className="flex h-screen w-screen flex-col items-center justify-center bg-[#080504] p-6 text-center text-[#FAF5EE]">
+        <div className="max-w-md rounded-2xl border border-[#FF6B1A]/35 bg-[#120b08] p-6 shadow-2xl">
+          <h1 className="font-display text-2xl font-bold text-[#FDE047]">Eighty 8th Ascent</h1>
+          <p className="mt-2 text-sm text-[#FAF5EE]/75">
+            3D WebGL graphics could not start on this device. Please enable hardware acceleration or try a modern desktop/mobile browser.
+          </p>
+          <p className="mt-2 font-mono-num text-[11px] text-[#FAF5EE]/45">{webglError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 h-10 rounded-xl bg-gradient-to-b from-[#FF7B29] to-[#D94D0C] px-5 text-sm font-bold text-white hover:brightness-110 cursor-pointer"
+          >
+            Retry Launch
+          </button>
+          <p className="mt-4 text-[11px] text-[#FAF5EE]/45">
+            © 2026 Vann Family Ventures LLC. All rights reserved.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#080504] text-[#FAF5EE]">
       {/* Isolated WebGL Three.js Mount Container (drag to orbit 360°, scroll to zoom) */}
       <div ref={mountRef} className="fixed inset-0 z-0 h-full w-full" />
 
-      {/* Active Gameplay HUD with Dynamic Radial Arc, Control Studio & 360° Joystick */}
+      {/* Active Gameplay HUD with Simple Smart Controls, Radial Arc, Control Studio & 360° Joystick */}
       {hud.phase === 'playing' && (
         <GameHud
           hud={hud}
+          isFirstRun={profile.totalRuns === 0}
           muted={muted}
           musicEnabled={musicEnabled}
           controlSettings={controlSettings}
@@ -341,6 +420,8 @@ export default function App() {
           onTriggerParryOrSlam={handleTriggerParryOrSlam}
           onTriggerTether={handleTriggerTether}
           onTriggerDash={handleTriggerDash}
+          onTriggerSmartMobility={handleTriggerSmartMobility}
+          onTriggerSmartUltimate={handleTriggerSmartUltimate}
           onTriggerNova={handleTriggerNova}
           onTriggerChrono={handleTriggerChrono}
           onCycleCamera={handleCycleCamera}
@@ -367,6 +448,9 @@ export default function App() {
         onSelectRelic={handleSelectRelic}
         onSelectOrUnlockRealm={handleSelectOrUnlockRealm}
         onPurchaseUpgrade={handlePurchaseUpgrade}
+        onRefundUpgrades={handleRefundUpgrades}
+        onImportProfile={handleImportProfile}
+        onResetProfile={handleResetProfile}
         onCycleCamera={handleCycleCamera}
         onResetOrbit={handleResetOrbit}
         onCycleRealm={handleCycleRealm}

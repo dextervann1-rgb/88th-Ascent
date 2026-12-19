@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Calendar,
@@ -21,6 +21,8 @@ import {
   Skull,
   Sparkles,
   Swords,
+  Trash2,
+  Upload,
   Volume2,
   VolumeX,
   X,
@@ -30,6 +32,7 @@ import {
   CAMPAIGN_ZONES,
   CameraPreset,
   CONTRACTS,
+  FORGE_MASTERY_TIERS,
   GameMode,
   HERO_CLASSES,
   HeroClassId,
@@ -44,9 +47,17 @@ import {
   StyleRank,
   TrialId,
   TRIALS,
+  UpgradeCategory,
   UpgradeId,
 } from '../game/types';
-import { getTodayDateKey, getUpgradeCost } from '../game/storage';
+import {
+  exportProfileJson,
+  getMaxPossibleForgeLevel,
+  getTodayDateKey,
+  getTotalForgeLevel,
+  getTotalSpentForgeEmbers,
+  getUpgradeCost,
+} from '../game/storage';
 import { TitleLockup } from './TitleLockup';
 
 interface GameOverlaysProps {
@@ -63,6 +74,9 @@ interface GameOverlaysProps {
   onSelectRelic: (id: RelicId) => void;
   onSelectOrUnlockRealm: (realmId: RealmId) => void;
   onPurchaseUpgrade: (id: UpgradeId) => void;
+  onRefundUpgrades: () => void;
+  onImportProfile: (rawJson: string) => boolean;
+  onResetProfile: () => void;
   onCycleCamera: () => void;
   onResetOrbit: () => void;
   onCycleRealm: () => void;
@@ -246,6 +260,9 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
   onSelectRelic,
   onSelectOrUnlockRealm,
   onPurchaseUpgrade,
+  onRefundUpgrades,
+  onImportProfile,
+  onResetProfile,
   onCycleCamera,
   onResetOrbit,
   onCycleRealm,
@@ -256,12 +273,47 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
   const [selectedTrial, setSelectedTrial] = useState<TrialId>('standard');
   const [selectedZone, setSelectedZone] = useState<number>(1);
   const [drawer, setDrawer] = useState<TitleDrawer>('none');
+  const [forgeCategory, setForgeCategory] = useState<'all' | UpgradeCategory>('all');
+  const [confirmRespec, setConfirmRespec] = useState(false);
+  const [confirmResetSave, setConfirmResetSave] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayKey = getTodayDateKey();
   const todayDailyBest = profile.dailyBestDate === todayKey ? profile.dailyBestScore : 0;
   const activeClassDef =
     HERO_CLASSES.find((c) => c.id === profile.selectedClass) ?? HERO_CLASSES[0];
   const unlockedZones = CAMPAIGN_ZONES.filter((z) => profile.highestFloor >= z.floorStart);
+  const totalForgeLevel = getTotalForgeLevel(profile.upgrades);
+  const maxForgeLevel = getMaxPossibleForgeLevel();
+  const totalSpentForgeEmbers = getTotalSpentForgeEmbers(profile.upgrades);
+  const currentMasteryTier = [...FORGE_MASTERY_TIERS]
+    .reverse()
+    .find((t) => totalForgeLevel >= t.levelRequired);
+
+  const handleExportSave = () => {
+    const json = exportProfileJson(profile);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `eighty-8th-ascent-save-${getTodayDateKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSaveNotice('Save backup downloaded.');
+  };
+
+  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const ok = onImportProfile(String(reader.result ?? ''));
+      setSaveNotice(ok ? 'Save profile restored successfully!' : 'Invalid save file format.');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   // Close drawer on Escape, or launch match on Enter from Title Screen
   useEffect(() => {
@@ -449,12 +501,79 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
               <p>
                 <strong>Use License:</strong> Provided for personal, non-commercial entertainment. Unauthorized redistribution, reverse engineering, or commercial repackaging without written consent from Vann Family Ventures LLC is prohibited.
               </p>
+
+              {/* Save Data Backup, Restore & Safe Reset */}
+              <div className="mt-1 rounded-xl border border-white/10 bg-[#150e0b] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold text-[#FAF5EE]">
+                    Local Save Data Backup & Recovery
+                  </span>
+                  <span className="font-mono-num text-[10px] text-[#FAF5EE]/50">
+                    Forge Lv {totalForgeLevel}/{maxForgeLevel}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportSave}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[#1e1511] px-3 text-[11px] font-semibold text-[#FAF5EE] hover:border-[#FDE047]/50 hover:text-[#FDE047] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[#1e1511] px-3 text-[11px] font-semibold text-[#7DD3FC] hover:border-[#38BDF8]/60 cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Import JSON</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportFileChange}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirmResetSave) {
+                        setConfirmResetSave(true);
+                        return;
+                      }
+                      onResetProfile();
+                      setConfirmResetSave(false);
+                      setSaveNotice('Progress reset to fresh starter treasury.');
+                    }}
+                    onMouseLeave={() => setConfirmResetSave(false)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[11px] font-semibold cursor-pointer ${
+                      confirmResetSave
+                        ? 'border-[#FB7185] bg-[#3a1019] text-[#FFE4E6]'
+                        : 'border-white/12 bg-[#1e1511] text-[#FDA4AF] hover:border-[#FB7185]/50'
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{confirmResetSave ? 'Click Again to Wipe' : 'Reset Save'}</span>
+                  </button>
+                </div>
+                {saveNotice && (
+                  <div className="mt-2 text-[11px] font-medium text-[#34D399]">{saveNotice}</div>
+                )}
+              </div>
             </div>
 
             <div className="mt-5 flex justify-end">
               <button
                 type="button"
-                onClick={() => setDrawer('none')}
+                onClick={() => {
+                  setConfirmResetSave(false);
+                  setSaveNotice(null);
+                  setDrawer('none');
+                }}
                 className="h-9 rounded-lg border border-white/15 bg-[#160f0c] px-4 text-xs font-semibold text-[#FAF5EE] hover:border-white/35 cursor-pointer"
               >
                 Close
@@ -792,7 +911,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
         {/* Bottom Bar: Controls Hint + Vann Family Ventures LLC Legal Footer */}
         <footer className="flex shrink-0 flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-t border-white/10 bg-[#080504]/88 px-4 py-2 sm:px-7 text-[11px] text-[#FAF5EE]/55">
           <div className="truncate">
-            A/D Move · Space Jump/Hold Glide · G / R-Click Tether · S Slam/Parry · Shift Dash · Q Nova · C Chrono · Gamepad Ready
+            Move Stick/A-D · Jump/Hold Glide Space · Dash/Snap Shift · Parry/Slam S · Nova/Chrono Q/C · Gamepad Ready
           </div>
           <div className="pointer-events-auto flex items-center gap-2 shrink-0 text-[#FAF5EE]/70">
             <span>© 2026 Vann Family Ventures LLC. All rights reserved.</span>
@@ -935,79 +1054,233 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                 )}
 
                 {drawer === 'forge' && (
-                  <div className="flex flex-col gap-3">
-                    {META_UPGRADES.map((upg) => {
-                      const lvl = profile.upgrades[upg.id] ?? 0;
-                      const maxed = lvl >= upg.maxLevel;
-                      const cost = getUpgradeCost(upg.id, lvl);
-                      const canAfford = profile.treasuryEmbers >= cost;
+                  <div className="flex flex-col gap-4">
+                    {/* Forge Mastery Progression Header + Free 2-Step Respec */}
+                    <div className="rounded-xl border border-[#FBBF24]/25 bg-[#160e0a] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Crown className="h-4 w-4 text-[#FDE047]" />
+                            <span className="font-display text-sm font-bold text-[#FAF5EE]">
+                              {currentMasteryTier ? currentMasteryTier.title : 'Initiate Forgesmith'}
+                            </span>
+                            <span className="font-mono-num text-xs font-semibold text-[#FDE047]">
+                              Forge Lv {totalForgeLevel}/{maxForgeLevel}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#FAF5EE]/60">
+                            Upgrade any gear to Lv 5 to awaken its Capstone Power & unlock global Mastery Tiers.
+                          </p>
+                        </div>
 
-                      return (
+                        {totalSpentForgeEmbers > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!confirmRespec) {
+                                setConfirmRespec(true);
+                                return;
+                              }
+                              onRefundUpgrades();
+                              setConfirmRespec(false);
+                            }}
+                            onMouseLeave={() => setConfirmRespec(false)}
+                            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                              confirmRespec
+                                ? 'border-[#FB7185] bg-[#3a1019] text-[#FFE4E6]'
+                                : 'border-white/15 bg-[#1e1511] text-[#FAF5EE]/85 hover:border-[#FDE047]/50 hover:text-[#FDE047]'
+                            }`}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span className="font-mono-num">
+                              {confirmRespec
+                                ? `Confirm Refund +${totalSpentForgeEmbers}?`
+                                : `Free Respec (+${totalSpentForgeEmbers})`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
                         <div
-                          key={upg.id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#150e0b] p-4"
-                        >
-                          <div className="flex-1">
-                            <div className="flex items-center gap-3">
-                              <h3 className="font-display text-sm sm:text-base font-bold text-[#FAF5EE]">
-                                {upg.name}
-                              </h3>
-                              <span className="font-mono-num text-xs text-[#FDE047]">
-                                {upg.effectPerLevel}
-                              </span>
+                          className="h-full rounded-full transition-all duration-200"
+                          style={{
+                            width: `${Math.min(100, (totalForgeLevel / Math.max(1, maxForgeLevel)) * 100)}%`,
+                            background: 'linear-gradient(90deg, #FF6B1A 0%, #FDE047 100%)',
+                          }}
+                        />
+                      </div>
+
+                      {/* 5 Global Forge Mastery Milestones */}
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-5 gap-1.5">
+                        {FORGE_MASTERY_TIERS.map((tier) => {
+                          const unlocked = totalForgeLevel >= tier.levelRequired;
+                          return (
+                            <div
+                              key={tier.levelRequired}
+                              className="rounded-lg border px-2 py-1.5 text-left"
+                              style={{
+                                borderColor: unlocked
+                                  ? 'rgba(52,211,153,0.45)'
+                                  : 'rgba(255,255,255,0.08)',
+                                backgroundColor: unlocked ? '#0c2219' : '#110b09',
+                              }}
+                            >
+                              <div className="flex items-center justify-between text-[10px] font-mono-num font-bold">
+                                <span style={{ color: unlocked ? '#34D399' : '#FDE047' }}>
+                                  Lv {tier.levelRequired}
+                                </span>
+                                {unlocked && <Check className="h-3 w-3 text-[#34D399]" />}
+                              </div>
+                              <div className="mt-0.5 text-[10px] leading-tight text-[#FAF5EE]/75">
+                                {tier.bonus}
+                              </div>
                             </div>
-                            <p className="mt-1 text-xs text-[#FAF5EE]/65">{upg.description}</p>
-                            <div className="mt-2.5 flex items-center gap-1.5">
-                              {Array.from({ length: upg.maxLevel }).map((_, i) => (
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Category Filter Tabs */}
+                    <div className="grid grid-cols-4 gap-1.5 rounded-xl border border-white/10 bg-[#150e0b] p-1">
+                      {(
+                        [
+                          { id: 'all', label: `All (${META_UPGRADES.length})` },
+                          { id: 'combat', label: 'Combat (3)' },
+                          { id: 'mobility', label: 'Mobility (4)' },
+                          { id: 'fortune', label: 'Fortune (3)' },
+                        ] as { id: 'all' | UpgradeCategory; label: string }[]
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setForgeCategory(tab.id)}
+                          className={`h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            forgeCategory === tab.id
+                              ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
+                              : 'text-[#FAF5EE]/65 hover:text-white'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Upgrade Cards */}
+                    <div className="flex flex-col gap-2.5">
+                      {META_UPGRADES.filter(
+                        (u) => forgeCategory === 'all' || u.category === forgeCategory
+                      ).map((upg) => {
+                        const lvl = profile.upgrades[upg.id] ?? 0;
+                        const maxed = lvl >= upg.maxLevel;
+                        const cost = getUpgradeCost(upg.id, lvl);
+                        const canAfford = profile.treasuryEmbers >= cost;
+
+                        return (
+                          <div
+                            key={upg.id}
+                            className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#150e0b] p-4"
+                            style={{ borderLeftColor: upg.accentHex, borderLeftWidth: '3px' }}
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                                  <h3 className="font-display text-sm sm:text-base font-bold text-[#FAF5EE]">
+                                    {upg.name}
+                                  </h3>
+                                  <span
+                                    className="font-mono-num text-[11px] font-semibold"
+                                    style={{ color: upg.accentHex }}
+                                  >
+                                    {lvl > 0 ? upg.formatStat(lvl) : upg.effectPerLevel}
+                                  </span>
+                                  {!maxed && lvl > 0 && (
+                                    <span className="font-mono-num text-[10px] text-[#FAF5EE]/45">
+                                      → {upg.formatStat(lvl + 1)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1 text-xs text-[#FAF5EE]/65">{upg.description}</p>
+                                <div className="mt-2.5 flex items-center gap-1.5">
+                                  {Array.from({ length: upg.maxLevel }).map((_, i) => (
+                                    <span
+                                      key={i}
+                                      className="h-1.5 w-7 rounded-full transition-colors"
+                                      style={{
+                                        backgroundColor:
+                                          i < lvl ? upg.accentHex : 'rgba(255,255,255,0.14)',
+                                      }}
+                                    />
+                                  ))}
+                                  <span className="ml-1.5 font-mono-num text-[11px] text-[#FAF5EE]/55">
+                                    Lv {lvl}/{upg.maxLevel}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => onPurchaseUpgrade(upg.id)}
+                                disabled={maxed || !canAfford}
+                                className="flex h-10 min-w-[132px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
+                                style={{
+                                  borderColor: maxed
+                                    ? 'rgba(52,211,153,0.4)'
+                                    : canAfford
+                                      ? 'rgba(255,107,26,0.65)'
+                                      : 'rgba(255,255,255,0.12)',
+                                  backgroundColor: maxed
+                                    ? '#0c2419'
+                                    : canAfford
+                                      ? '#2c160a'
+                                      : '#1a120f',
+                                  color: maxed ? '#34D399' : '#FDE047',
+                                }}
+                              >
+                                {maxed ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>Max Forged</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Hammer className="h-3.5 w-3.5" />
+                                    <span className="font-mono-num">{cost} Embers</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+
+                            {/* Level 5 Capstone Power Row */}
+                            <div
+                              className="flex items-start justify-between gap-2 rounded-lg border px-3 py-1.5 text-[11px]"
+                              style={{
+                                borderColor: maxed
+                                  ? 'rgba(253,224,71,0.45)'
+                                  : 'rgba(255,255,255,0.07)',
+                                backgroundColor: maxed ? '#221809' : '#100a08',
+                              }}
+                            >
+                              <div className="min-w-0">
                                 <span
-                                  key={i}
-                                  className="h-1.5 w-8 rounded-full"
-                                  style={{
-                                    backgroundColor:
-                                      i < lvl ? '#FF6B1A' : 'rgba(255,255,255,0.14)',
-                                  }}
-                                />
-                              ))}
-                              <span className="ml-1.5 font-mono-num text-[11px] text-[#FAF5EE]/55">
-                                Lv {lvl}/{upg.maxLevel}
+                                  className="font-semibold"
+                                  style={{ color: maxed ? '#FDE047' : '#FAF5EE' }}
+                                >
+                                  Lv 5 Capstone · {upg.capstoneName}:{' '}
+                                </span>
+                                <span className="text-[#FAF5EE]/65">{upg.capstoneSummary}</span>
+                              </div>
+                              <span
+                                className="shrink-0 font-mono-num text-[10px] font-bold"
+                                style={{ color: maxed ? '#34D399' : 'rgba(250,245,238,0.4)' }}
+                              >
+                                {maxed ? 'ACTIVE' : 'LV 5'}
                               </span>
                             </div>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={() => onPurchaseUpgrade(upg.id)}
-                            disabled={maxed || !canAfford}
-                            className="flex h-10 min-w-[132px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
-                            style={{
-                              borderColor: maxed
-                                ? 'rgba(52,211,153,0.4)'
-                                : canAfford
-                                  ? 'rgba(255,107,26,0.65)'
-                                  : 'rgba(255,255,255,0.12)',
-                              backgroundColor: maxed
-                                ? '#0c2419'
-                                : canAfford
-                                  ? '#2c160a'
-                                  : '#1a120f',
-                              color: maxed ? '#34D399' : '#FDE047',
-                            }}
-                          >
-                            {maxed ? (
-                              <>
-                                <Check className="h-3.5 w-3.5" />
-                                <span>Max Forged</span>
-                              </>
-                            ) : (
-                              <>
-                                <Hammer className="h-3.5 w-3.5" />
-                                <span className="font-mono-num">{cost} Embers</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 

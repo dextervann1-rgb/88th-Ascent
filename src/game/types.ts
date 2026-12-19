@@ -579,82 +579,183 @@ export type UpgradeId =
   | 'crucible'
   | 'fortune'
   | 'tether'
-  | 'wings';
+  | 'wings'
+  | 'aegis'
+  | 'chrono'
+  | 'combo';
+
+export type UpgradeCategory = 'combat' | 'mobility' | 'fortune';
 
 export interface MetaUpgradeDef {
   id: UpgradeId;
+  category: UpgradeCategory;
+  accentHex: string;
   name: string;
   description: string;
   maxLevel: number;
   baseCost: number;
   costStep: number;
   effectPerLevel: string;
+  capstoneName: string;
+  capstoneSummary: string;
+  formatStat: (level: number) => string;
 }
 
 export const META_UPGRADES: MetaUpgradeDef[] = [
   {
     id: 'vitality',
+    category: 'combat',
+    accentHex: '#FB7185',
     name: 'Heartstone Vitality',
-    description: 'Start every ascent with reinforced heart vessels.',
-    maxLevel: 2,
-    baseCost: 35,
-    costStep: 55,
-    effectPerLevel: '+1 Starting Heart',
-  },
-  {
-    id: 'thrusters',
-    name: 'Solar Thrusters',
-    description: 'Shortens Solar Dash recharge and lengthens dash burst.',
-    maxLevel: 3,
-    baseCost: 25,
-    costStep: 35,
-    effectPerLevel: '-15% Dash Cooldown',
-  },
-  {
-    id: 'magnet',
-    name: 'Gilded Lodestone',
-    description: 'Pulls nearby Ember Shards from Floor 1 onward.',
-    maxLevel: 3,
-    baseCost: 25,
-    costStep: 35,
-    effectPerLevel: '+2.2m Pull Radius',
+    description: 'Start every ascent with reinforced heart vessels and longer damage invulnerability.',
+    maxLevel: 5,
+    baseCost: 22,
+    costStep: 28,
+    effectPerLevel: '+1 Heart · +6% Grace',
+    capstoneName: 'Immortal Hearth',
+    capstoneSummary: 'Restores +1 Heart every time you enter a new Campaign Zone.',
+    formatStat: (lvl) => `+${lvl} Hearts · +${lvl * 6}% Grace`,
   },
   {
     id: 'crucible',
+    category: 'combat',
+    accentHex: '#FF6B1A',
     name: 'Fury Crucible',
-    description: 'Begin climbs with stored Fury and charge Ember Nova faster.',
-    maxLevel: 3,
-    baseCost: 30,
-    costStep: 40,
-    effectPerLevel: '+20 Starting Fury',
+    description: 'Begin climbs with stored Fury and accelerate Fury charge rate from every action.',
+    maxLevel: 5,
+    baseCost: 20,
+    costStep: 26,
+    effectPerLevel: '+15 Start · +15% Charge',
+    capstoneName: 'Supernova Core',
+    capstoneSummary: 'Ember Nova costs only 25 Fury (down from 35) and deals +1 boss damage.',
+    formatStat: (lvl) => `+${lvl * 15} Start · +${lvl * 15}% Gain`,
   },
   {
-    id: 'fortune',
-    name: 'Vault Fortune',
-    description: 'Increases Geyser Pad, Blessing Orb, and Shrine appearances.',
-    maxLevel: 3,
-    baseCost: 30,
-    costStep: 45,
-    effectPerLevel: '+12% Relic Luck',
+    id: 'aegis',
+    category: 'combat',
+    accentHex: '#F97316',
+    name: 'Obsidian Bastion',
+    description: 'Expands Meteor Slam shockwave radius and empowers aerial stomp & slam boss strikes.',
+    maxLevel: 5,
+    baseCost: 24,
+    costStep: 28,
+    effectPerLevel: '+12% Slam Radius · +Dmg',
+    capstoneName: 'Shatter Quake',
+    capstoneSummary: 'Meteor Slam sends dual shockwaves & +1 bonus boss damage on every impact.',
+    formatStat: (lvl) => `+${lvl * 12}% Radius${lvl >= 3 ? ' · +1 Boss Dmg' : ''}`,
+  },
+  {
+    id: 'thrusters',
+    category: 'mobility',
+    accentHex: '#FDE047',
+    name: 'Solar Thrusters',
+    description: 'Shortens Solar Dash cooldown and boosts 360° dash burst speed & reach.',
+    maxLevel: 5,
+    baseCost: 18,
+    costStep: 24,
+    effectPerLevel: '-10% CD · +8% Speed',
+    capstoneName: 'Twin Ignition',
+    capstoneSummary: 'Crushing any enemy or parrying a shot instantly refunds 50% Dash cooldown.',
+    formatStat: (lvl) => `-${lvl * 10}% CD · +${lvl * 8}% Speed`,
   },
   {
     id: 'tether',
+    category: 'mobility',
+    accentHex: '#22D3EE',
     name: 'Kinetic Grapple Coil',
-    description: 'Extends Kinetic Tether latch range and accelerates grapple recharge.',
-    maxLevel: 3,
-    baseCost: 30,
-    costStep: 40,
-    effectPerLevel: '+1.8m Reach · -14% CD',
+    description: 'Extends Kinetic Tether latch reach and accelerates grapple recharge speed.',
+    maxLevel: 5,
+    baseCost: 20,
+    costStep: 26,
+    effectPerLevel: '+1.6m Reach · -10% CD',
+    capstoneName: 'Apex Reel',
+    capstoneSummary: 'Tether enemy Zip-Strikes deal +1 bonus damage and grant +20% Fury.',
+    formatStat: (lvl) => `+${(lvl * 1.6).toFixed(1)}m · -${lvl * 10}% CD`,
   },
   {
     id: 'wings',
+    category: 'mobility',
+    accentHex: '#38BDF8',
     name: 'Solar Glide Pinions',
-    description: 'Enhances hold-to-glide lift, midair steering precision, and parry window.',
-    maxLevel: 3,
-    baseCost: 28,
-    costStep: 38,
-    effectPerLevel: '+18% Glide Control',
+    description: 'Enhances hold-to-glide lift, aerial steering precision, and Grounded Parry speed.',
+    maxLevel: 5,
+    baseCost: 18,
+    costStep: 24,
+    effectPerLevel: '+16% Glide · -10% Parry CD',
+    capstoneName: 'Seraphim Guard',
+    capstoneSummary: 'Grounded Solar Parry dome expands +45% and grants brief Aegis on reflect.',
+    formatStat: (lvl) => `+${lvl * 16}% Glide · -${lvl * 10}% Parry`,
   },
+  {
+    id: 'chrono',
+    category: 'mobility',
+    accentHex: '#60A5FA',
+    name: 'Hourglass Spire',
+    description: 'Extends Chrono Slow time dilation duration and accelerates its recharge.',
+    maxLevel: 5,
+    baseCost: 22,
+    costStep: 28,
+    effectPerLevel: '+0.45s Dur · -9% CD',
+    capstoneName: 'Timeless Flow',
+    capstoneSummary: 'Activating Chrono Slow resets all air jumps & boosts Style gain +35%.',
+    formatStat: (lvl) => `+${(lvl * 0.45).toFixed(2)}s · -${lvl * 9}% CD`,
+  },
+  {
+    id: 'magnet',
+    category: 'fortune',
+    accentHex: '#FBBF24',
+    name: 'Gilded Lodestone',
+    description: 'Magnetically pulls Ember Shards from farther away with faster attraction speed.',
+    maxLevel: 5,
+    baseCost: 18,
+    costStep: 22,
+    effectPerLevel: '+1.8m Radius · +12% Pull',
+    capstoneName: 'Sovereign Vacuum',
+    capstoneSummary: 'Automatically attracts visible Embers across the spire during Fever!',
+    formatStat: (lvl) => `+${(lvl * 1.8).toFixed(1)}m · +${lvl * 12}% Pull`,
+  },
+  {
+    id: 'fortune',
+    category: 'fortune',
+    accentHex: '#34D399',
+    name: 'Vault Fortune',
+    description: 'Boosts Geyser, Blessing & Shrine spawns and increases banked Treasury Embers.',
+    maxLevel: 5,
+    baseCost: 20,
+    costStep: 26,
+    effectPerLevel: '+12% Luck · +10% Embers',
+    capstoneName: 'Golden Tithe',
+    capstoneSummary: 'Every 20 Embers collected in a run erupts for +5 bonus Embers & +15% Fury.',
+    formatStat: (lvl) => `+${lvl * 12}% Luck · +${lvl * 10}% Embers`,
+  },
+  {
+    id: 'combo',
+    category: 'fortune',
+    accentHex: '#C084FC',
+    name: 'Sovereign Cadence',
+    description: 'Extends your Ember Combo timer window and amplifies Score & Style progression.',
+    maxLevel: 5,
+    baseCost: 20,
+    costStep: 25,
+    effectPerLevel: '+0.75s Combo · +10% Score',
+    capstoneName: 'Eternal Fever',
+    capstoneSummary: 'Fever activates at 4x Combo (instead of 5x) and decays 30% slower.',
+    formatStat: (lvl) => `+${(lvl * 0.75).toFixed(2)}s · +${lvl * 10}% Score`,
+  },
+];
+
+export interface ForgeMasteryTier {
+  levelRequired: number;
+  title: string;
+  bonus: string;
+}
+
+export const FORGE_MASTERY_TIERS: ForgeMasteryTier[] = [
+  { levelRequired: 10, title: 'Apprentice Smith', bonus: '+10% All Score' },
+  { levelRequired: 20, title: 'Spire Artificer', bonus: '+15% Treasury Embers' },
+  { levelRequired: 30, title: 'Solar Forgemaster', bonus: '+1 Permanent Air Jump' },
+  { levelRequired: 40, title: 'Apex Runesmith', bonus: '+25% Fury & -10% All Cooldowns' },
+  { levelRequired: 50, title: 'Grandmaster of 88', bonus: 'Start Every Climb with Aegis Shield' },
 ];
 
 export interface ContractDef {
@@ -749,7 +850,7 @@ export const CONTRACTS: ContractDef[] = [
   },
 ];
 
-export type ControlLayoutMode = 'radial' | 'dock' | 'zen';
+export type ControlLayoutMode = 'simple' | 'radial' | 'dock' | 'zen';
 
 export interface ControlSettings {
   layout: ControlLayoutMode;
@@ -759,17 +860,40 @@ export interface ControlSettings {
   floatingStick: boolean;
   smartAssist: boolean; // Auto-ledge vault forgiveness + smart tether/dash aim assist
   flickToDash: boolean; // Quick flick past stick rim triggers Solar Dash
+  reducedShake: boolean; // Motion comfort: softens camera shake intensity
 }
 
 export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
-  layout: 'radial',
+  layout: 'simple',
   handedness: 'right',
   scale: 1,
   opacity: 0.94,
   floatingStick: false,
   smartAssist: true,
   flickToDash: true,
+  reducedShake: false,
 };
+
+export type DirectiveMetric =
+  | 'embers'
+  | 'combo'
+  | 'enemies'
+  | 'slams_parries'
+  | 'tethers'
+  | 'climb_floors';
+
+export interface ActiveDirective {
+  id: number;
+  title: string;
+  detail: string;
+  metric: DirectiveMetric;
+  progress: number;
+  target: number;
+  rewardEmbers: number;
+  rewardScore: number;
+  accentHex: string;
+  streak: number;
+}
 
 export interface ProfileState {
   treasuryEmbers: number;
@@ -832,6 +956,7 @@ export interface HudSnapshot {
   combo: number;
   feverActive: boolean;
   fury: number; // 0..100
+  novaCost: number; // 35 default, 25 with Crucible Lv 5 Capstone
   flowScore: number; // 0..100 real-time SpireDirector Flow Score
   flowBand: 'Calm' | 'Flow' | 'Apex';
   styleRank: StyleRank;
@@ -841,6 +966,8 @@ export interface HudSnapshot {
   clutchActive: boolean;
   popups: FloatingPopup[];
   activeSynergy: ActiveSynergyCallout | null;
+  activeDirective: ActiveDirective | null;
+  directivesCompleted: number;
   jumpsRemaining: number;
   maxJumps: number;
   onGround: boolean;

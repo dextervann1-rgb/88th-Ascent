@@ -18,12 +18,21 @@ import {
 } from './types';
 
 export function loadControlSettings(): ControlSettings {
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   try {
     const raw = window.localStorage.getItem(CONTROLS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CONTROL_SETTINGS };
+    if (!raw) {
+      return { ...DEFAULT_CONTROL_SETTINGS, reducedShake: prefersReducedMotion };
+    }
     const parsed = JSON.parse(raw) as Partial<ControlSettings>;
     const layout =
-      parsed.layout === 'radial' || parsed.layout === 'dock' || parsed.layout === 'zen'
+      parsed.layout === 'simple' ||
+      parsed.layout === 'radial' ||
+      parsed.layout === 'dock' ||
+      parsed.layout === 'zen'
         ? parsed.layout
         : DEFAULT_CONTROL_SETTINGS.layout;
     const handedness =
@@ -53,9 +62,13 @@ export function loadControlSettings(): ControlSettings {
         typeof parsed.flickToDash === 'boolean'
           ? parsed.flickToDash
           : DEFAULT_CONTROL_SETTINGS.flickToDash,
+      reducedShake:
+        typeof parsed.reducedShake === 'boolean'
+          ? parsed.reducedShake
+          : prefersReducedMotion,
     };
   } catch {
-    return { ...DEFAULT_CONTROL_SETTINGS };
+    return { ...DEFAULT_CONTROL_SETTINGS, reducedShake: prefersReducedMotion };
   }
 }
 
@@ -95,6 +108,9 @@ export function getDefaultProfile(): ProfileState {
       fortune: 0,
       tether: 0,
       wings: 0,
+      aegis: 0,
+      chrono: 0,
+      combo: 0,
     },
     completedContracts: [],
     dailyBestDate: '',
@@ -144,6 +160,126 @@ export function saveProfile(profile: ProfileState): void {
   }
 }
 
+export function exportProfileJson(profile: ProfileState): string {
+  return JSON.stringify(
+    {
+      app: 'Eighty 8th Ascent',
+      publisher: 'Vann Family Ventures LLC',
+      schemaVersion: 2,
+      exportedAt: new Date().toISOString(),
+      profile,
+    },
+    null,
+    2
+  );
+}
+
+export function importProfileJson(rawJson: string): ProfileState | null {
+  try {
+    const parsed = JSON.parse(rawJson) as { profile?: Partial<ProfileState> } | Partial<ProfileState>;
+    const candidate =
+      parsed && typeof parsed === 'object' && 'profile' in parsed && parsed.profile
+        ? parsed.profile
+        : (parsed as Partial<ProfileState>);
+    if (!candidate || typeof candidate !== 'object') return null;
+
+    const defaults = getDefaultProfile();
+    const validClass = HERO_CLASSES.some((c) => c.id === candidate.selectedClass)
+      ? (candidate.selectedClass as HeroClassId)
+      : defaults.selectedClass;
+    const validRealm = REALMS.some((r) => r.id === candidate.selectedRealm)
+      ? (candidate.selectedRealm as RealmId)
+      : defaults.selectedRealm;
+    const validRank = STYLE_RANK_ORDER.includes(candidate.bestStyleRank as StyleRank)
+      ? (candidate.bestStyleRank as StyleRank)
+      : defaults.bestStyleRank;
+
+    const sanitizedUpgrades = { ...defaults.upgrades };
+    if (candidate.upgrades && typeof candidate.upgrades === 'object') {
+      for (const def of META_UPGRADES) {
+        const rawLvl = (candidate.upgrades as Record<string, unknown>)[def.id];
+        if (typeof rawLvl === 'number' && Number.isFinite(rawLvl)) {
+          sanitizedUpgrades[def.id] = Math.max(0, Math.min(def.maxLevel, Math.floor(rawLvl)));
+        }
+      }
+    }
+
+    const validUnlockedRealms = Array.isArray(candidate.unlockedRealms)
+      ? Array.from(
+          new Set([
+            ...defaults.unlockedRealms,
+            ...candidate.unlockedRealms.filter((id): id is RealmId =>
+              REALMS.some((r) => r.id === id)
+            ),
+          ])
+        )
+      : defaults.unlockedRealms;
+
+    const validContracts = Array.isArray(candidate.completedContracts)
+      ? Array.from(
+          new Set(
+            candidate.completedContracts.filter((id): id is string =>
+              CONTRACTS.some((c) => c.id === id)
+            )
+          )
+        )
+      : [];
+
+    const restored: ProfileState = {
+      treasuryEmbers:
+        typeof candidate.treasuryEmbers === 'number' && Number.isFinite(candidate.treasuryEmbers)
+          ? Math.max(0, Math.floor(candidate.treasuryEmbers))
+          : defaults.treasuryEmbers,
+      bestScore:
+        typeof candidate.bestScore === 'number' && Number.isFinite(candidate.bestScore)
+          ? Math.max(0, Math.floor(candidate.bestScore))
+          : 0,
+      highestFloor:
+        typeof candidate.highestFloor === 'number' && Number.isFinite(candidate.highestFloor)
+          ? Math.max(1, Math.floor(candidate.highestFloor))
+          : 1,
+      victories:
+        typeof candidate.victories === 'number' && Number.isFinite(candidate.victories)
+          ? Math.max(0, Math.floor(candidate.victories))
+          : 0,
+      totalRuns:
+        typeof candidate.totalRuns === 'number' && Number.isFinite(candidate.totalRuns)
+          ? Math.max(0, Math.floor(candidate.totalRuns))
+          : 0,
+      totalWispsCrushed:
+        typeof candidate.totalWispsCrushed === 'number' && Number.isFinite(candidate.totalWispsCrushed)
+          ? Math.max(0, Math.floor(candidate.totalWispsCrushed))
+          : 0,
+      totalWardensSlain:
+        typeof candidate.totalWardensSlain === 'number' && Number.isFinite(candidate.totalWardensSlain)
+          ? Math.max(0, Math.floor(candidate.totalWardensSlain))
+          : 0,
+      selectedRealm: validUnlockedRealms.includes(validRealm) ? validRealm : defaults.selectedRealm,
+      selectedClass: validClass,
+      unlockedRealms: validUnlockedRealms,
+      upgrades: sanitizedUpgrades,
+      completedContracts: validContracts,
+      dailyBestDate: typeof candidate.dailyBestDate === 'string' ? candidate.dailyBestDate : '',
+      dailyBestScore:
+        typeof candidate.dailyBestScore === 'number' && Number.isFinite(candidate.dailyBestScore)
+          ? Math.max(0, Math.floor(candidate.dailyBestScore))
+          : 0,
+      bestStyleRank: validRank,
+    };
+
+    saveProfile(restored);
+    return restored;
+  } catch {
+    return null;
+  }
+}
+
+export function resetProfile(): ProfileState {
+  const fresh = getDefaultProfile();
+  saveProfile(fresh);
+  return fresh;
+}
+
 export function selectHeroClass(profile: ProfileState, heroClass: HeroClassId): ProfileState {
   const updated: ProfileState = { ...profile, selectedClass: heroClass };
   saveProfile(updated);
@@ -154,6 +290,49 @@ export function getUpgradeCost(id: UpgradeId, currentLevel: number): number {
   const def = META_UPGRADES.find((u) => u.id === id);
   if (!def) return 9999;
   return def.baseCost + currentLevel * def.costStep;
+}
+
+export function getTotalForgeLevel(upgrades: Record<UpgradeId, number>): number {
+  return META_UPGRADES.reduce((sum, def) => sum + Math.min(def.maxLevel, upgrades[def.id] ?? 0), 0);
+}
+
+export function getMaxPossibleForgeLevel(): number {
+  return META_UPGRADES.reduce((sum, def) => sum + def.maxLevel, 0);
+}
+
+export function getTotalSpentForgeEmbers(upgrades: Record<UpgradeId, number>): number {
+  let spent = 0;
+  for (const def of META_UPGRADES) {
+    const lvl = Math.min(def.maxLevel, upgrades[def.id] ?? 0);
+    for (let i = 0; i < lvl; i++) {
+      spent += def.baseCost + i * def.costStep;
+    }
+  }
+  return spent;
+}
+
+export function refundAllUpgrades(profile: ProfileState): ProfileState | null {
+  const spent = getTotalSpentForgeEmbers(profile.upgrades);
+  if (spent <= 0) return null;
+  const resetUpgrades: Record<UpgradeId, number> = {
+    vitality: 0,
+    thrusters: 0,
+    magnet: 0,
+    crucible: 0,
+    fortune: 0,
+    tether: 0,
+    wings: 0,
+    aegis: 0,
+    chrono: 0,
+    combo: 0,
+  };
+  const updated: ProfileState = {
+    ...profile,
+    treasuryEmbers: profile.treasuryEmbers + spent,
+    upgrades: resetUpgrades,
+  };
+  saveProfile(updated);
+  return updated;
 }
 
 export function purchaseUpgrade(profile: ProfileState, id: UpgradeId): ProfileState | null {
@@ -246,7 +425,11 @@ export function commitRunToProfile(
   }
 
   const dailyMult = summary.mode === 'daily' ? 1.25 : 1.0;
-  const scaledRunEmbers = Math.round(summary.embers * Math.max(1, summary.trialMultiplier) * dailyMult);
+  const fortuneEmberMult = 1 + (profile.upgrades.fortune ?? 0) * 0.1;
+  const masteryEmberMult = getTotalForgeLevel(profile.upgrades) >= 20 ? 1.15 : 1.0;
+  const scaledRunEmbers = Math.round(
+    summary.embers * Math.max(1, summary.trialMultiplier) * dailyMult * fortuneEmberMult * masteryEmberMult
+  );
   const totalBanked = scaledRunEmbers + bonusEmbers + (summary.won ? 20 : 0);
 
   const todayKey = getTodayDateKey();

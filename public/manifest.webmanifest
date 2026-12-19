@@ -1,0 +1,19 @@
+{
+  "name": "Eighty 8th Ascent",
+  "short_name": "88th Ascent",
+  "description": "A 3D vertical action-platformer roguelite by Vann Family Ventures LLC. Master intuitive 360° aerial controls, live Spire Directives, 50 Kingdom Forge levels, and five 3D realms.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0705",
+  "theme_color": "#0B0705",
+  "categories": ["games", "action", "arcade"],
+  "icons": [
+    {
+      "src": "/src/assets/images/eighty_8th_ascent_icon_1796949938939.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

@@ -23,15 +23,17 @@ import {
 } from './assets3d';
 import { SoundEngine } from './audio';
 import { BOSS_STANCES, SpireDirector } from './director';
-import { commitRunToProfile, getTodayDateKey } from './storage';
+import { commitRunToProfile, getTodayDateKey, getTotalForgeLevel } from './storage';
 import {
   AbilityTrackKey,
+  ActiveDirective,
   ActiveWardenInfo,
   BlessingKind,
   BossStanceId,
   CAMPAIGN_ZONES,
   CameraPreset,
   ContractDef,
+  DirectiveMetric,
   DistrictBanner,
   FloatingPopup,
   FLOOR_STEP_UNITS,
@@ -354,6 +356,13 @@ export class AmberAscent3DEngine {
   private parryTimer = 0;
   private parryCooldown = 0;
   private smartAssist = true;
+  private reducedShake = false;
+  private goldenTitheCount = 0;
+  private activeDirective: ActiveDirective | null = null;
+  private directivesCompleted = 0;
+  private directiveCooldown = 2.5;
+  private directiveCounter = 1;
+  private directiveBaseFloor = 1;
   private pointerDownClientX = 0;
   private pointerDownClientY = 0;
   private pointerButton = 0;
@@ -803,6 +812,64 @@ export class AmberAscent3DEngine {
     this.smartAssist = enabled;
   }
 
+  public setReducedShake(enabled: boolean): void {
+    this.reducedShake = enabled;
+  }
+
+  private getForgeMasteryLevel(): number {
+    return getTotalForgeLevel(this.profile.upgrades);
+  }
+
+  private getMasteryCooldownMult(): number {
+    return this.getForgeMasteryLevel() >= 40 ? 0.9 : 1.0;
+  }
+
+  private getNovaCost(): number {
+    return (this.profile.upgrades.crucible ?? 0) >= 5 ? 25 : 35;
+  }
+
+  private isFeverActive(): boolean {
+    const threshold = (this.profile.upgrades.combo ?? 0) >= 5 ? 4 : 5;
+    return this.combo >= threshold;
+  }
+
+  private getScoreMult(): number {
+    const comboUpgradeMult = 1 + (this.profile.upgrades.combo ?? 0) * 0.1;
+    const masteryScoreMult = this.getForgeMasteryLevel() >= 10 ? 1.1 : 1.0;
+    return comboUpgradeMult * masteryScoreMult;
+  }
+
+  private getDashMaxCooldown(): number {
+    const classDef = this.getHeroClassDef();
+    const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
+    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
+    return (
+      2.2 *
+      Math.max(0.45, 1 - thrusterLvl * 0.1) *
+      chronoRelic *
+      classDef.dashCooldownMult *
+      this.getMasteryCooldownMult()
+    );
+  }
+
+  private getParryMaxCooldown(): number {
+    const wingsLvl = this.profile.upgrades.wings ?? 0;
+    return Math.max(0.65, 1.6 * Math.max(0.45, 1 - wingsLvl * 0.1) * this.getMasteryCooldownMult());
+  }
+
+  private getChronoMaxCooldown(): number {
+    const classDef = this.getHeroClassDef();
+    const chronoLvl = this.profile.upgrades.chrono ?? 0;
+    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
+    return (
+      10.0 *
+      Math.max(0.5, 1 - chronoLvl * 0.09) *
+      chronoRelic *
+      classDef.chronoCooldownMult *
+      this.getMasteryCooldownMult()
+    );
+  }
+
   public setProfile(profile: ProfileState): void {
     this.profile = profile;
     if (profile.selectedClass && profile.selectedClass !== this.heroClass && this.phase === 'title') {
@@ -854,8 +921,10 @@ export class AmberAscent3DEngine {
   }
 
   private rewardStyle(points: number, worldX = this.px, worldY = this.py + 1.4): void {
+    const chronoFlowBoost =
+      this.chronoTimer > 0 && (this.profile.upgrades.chrono ?? 0) >= 5 ? 1.35 : 1.0;
     const prevIdx = STYLE_RANK_ORDER.indexOf(this.lastAnnouncedStyleRank);
-    const rank = this.director.addStylePoints(points);
+    const rank = this.director.addStylePoints(points * chronoFlowBoost);
     const nextIdx = STYLE_RANK_ORDER.indexOf(rank);
     if (nextIdx > prevIdx && nextIdx >= 3) {
       this.lastAnnouncedStyleRank = rank;
@@ -863,6 +932,123 @@ export class AmberAscent3DEngine {
       this.spawnPopup(worldX, worldY + 0.4, `RANK ${rank}!`, rankColor, `${this.director.getStyleMultiplier().toFixed(2)}x SCORE`, 1.15);
       this.sound.playComboMilestone(10);
     }
+  }
+
+  private issueNextDirective(): void {
+    const streak = this.directivesCompleted + 1;
+    const tierScale = Math.min(4, Math.floor(this.directivesCompleted / 2));
+    const templates: Array<{
+      metric: DirectiveMetric;
+      title: string;
+      makeDetail: (t: number) => string;
+      target: number;
+      accentHex: string;
+    }> = [
+      {
+        metric: 'embers',
+        title: 'Ember Harvest',
+        makeDetail: (t) => `Gather ${t} Embers`,
+        target: 10 + tierScale * 4,
+        accentHex: '#FDE047',
+      },
+      {
+        metric: 'combo',
+        title: 'Solar Rhythm',
+        makeDetail: (t) => `Reach ${t}x Ember Combo`,
+        target: 5 + Math.min(5, tierScale * 2),
+        accentHex: '#FF6B1A',
+      },
+      {
+        metric: 'enemies',
+        title: 'Spire Purge',
+        makeDetail: (t) => `Crush ${t} Spire Foes`,
+        target: 2 + tierScale,
+        accentHex: '#FB7185',
+      },
+      {
+        metric: 'slams_parries',
+        title: 'Kinetic Impact',
+        makeDetail: (t) => `Land ${t} Slam or Parry`,
+        target: 2 + Math.floor(tierScale / 2),
+        accentHex: '#F97316',
+      },
+      {
+        metric: 'tethers',
+        title: 'Grapple Flow',
+        makeDetail: (t) => `Use Kinetic Tether ${t}x`,
+        target: 2 + Math.floor(tierScale / 2),
+        accentHex: '#22D3EE',
+      },
+      {
+        metric: 'climb_floors',
+        title: 'Swift Ascent',
+        makeDetail: (t) => `Climb +${t} Floors`,
+        target: 3 + Math.min(3, tierScale),
+        accentHex: '#34D399',
+      },
+    ];
+
+    const pick = templates[(this.directiveCounter - 1) % templates.length];
+    this.directiveBaseFloor = this.floor;
+    this.activeDirective = {
+      id: this.directiveCounter++,
+      title: pick.title,
+      detail: pick.makeDetail(pick.target),
+      metric: pick.metric,
+      progress: pick.metric === 'combo' ? Math.min(pick.target, this.combo) : 0,
+      target: pick.target,
+      rewardEmbers: 8 + Math.min(12, streak * 2),
+      rewardScore: Math.round((160 + streak * 45) * this.getScoreMult()),
+      accentHex: pick.accentHex,
+      streak,
+    };
+    this.emitHud(true);
+  }
+
+  private advanceDirective(metric: DirectiveMetric, value: number, isAbsolute = false): void {
+    const dir = this.activeDirective;
+    if (!dir || dir.metric !== metric) return;
+    dir.progress = isAbsolute
+      ? Math.max(dir.progress, value)
+      : dir.progress + value;
+    if (dir.progress >= dir.target) {
+      this.completeActiveDirective();
+    }
+  }
+
+  private completeActiveDirective(): void {
+    const dir = this.activeDirective;
+    if (!dir) return;
+    this.directivesCompleted += 1;
+    this.activeDirective = null;
+    this.directiveCooldown = 3.5;
+
+    this.embers += dir.rewardEmbers;
+    this.score += dir.rewardScore;
+    this.addFury(35);
+    this.rewardStyle(95, this.px, this.py + 1.3);
+
+    let bonusNote = `+${dir.rewardEmbers} Embers · +35% Fury`;
+    if (this.hearts < this.maxHearts) {
+      this.hearts += 1;
+      bonusNote = `+1 Heart · +${dir.rewardEmbers} Embers`;
+    } else if (this.blessing !== 'shield') {
+      this.grantBlessing('shield');
+      bonusNote = `Aegis Shield · +${dir.rewardEmbers} Embers`;
+    }
+
+    this.sound.playComboMilestone(10);
+    this.spawnShockwave(this.px, this.py + 0.6, 0x34d399, 4.4);
+    this.burstParticles(this.px, this.py + 0.6, 22, 0x34d399, 3, 11, -4);
+    this.spawnPopup(
+      this.px,
+      this.py + 1.5,
+      `DIRECTIVE COMPLETE!`,
+      '#34D399',
+      bonusNote,
+      1.14
+    );
+    this.emitHud(true);
   }
 
   public applyRealm(realmId: RealmId): void {
@@ -1062,14 +1248,12 @@ export class AmberAscent3DEngine {
     this.slamActive = false;
     this.director.recordAbilityUse('dash', this.time);
 
-    const classDef = this.getHeroClassDef();
     const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
-    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
-    const maxCd = 2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic * classDef.dashCooldownMult;
+    const maxCd = this.getDashMaxCooldown();
 
     this.dashCooldown = maxCd;
-    this.dashTimer = 0.17 + thrusterLvl * 0.015;
-    this.dashBoostMult = 1.0;
+    this.dashTimer = 0.17 + thrusterLvl * 0.014;
+    this.dashBoostMult = 1.0 + thrusterLvl * 0.08;
 
     // Evaluate SpireDirector Kinetic Synergies (Solar Overdrive / Chrono-Apex)
     const synergy = this.director.evaluateSynergy('dash', {
@@ -1206,30 +1390,38 @@ export class AmberAscent3DEngine {
 
     this.sound.unlock();
     const wingsLvl = this.profile.upgrades.wings ?? 0;
+    const hasSeraphim = wingsLvl >= 5;
     this.parryTimer = 0.34 + wingsLvl * 0.05;
-    this.parryCooldown = Math.max(0.85, 1.6 - wingsLvl * 0.18);
+    this.parryCooldown = this.getParryMaxCooldown();
     this.invincible = Math.max(this.invincible, this.parryTimer + 0.06);
     this.scaleX = 1.24;
     this.scaleY = 0.84;
     this.sound.playParryPulse();
-    this.spawnShockwave(this.px, this.py + 0.65, 0xfde047, 3.0);
-    this.burstParticles(this.px, this.py + 0.65, 16, 0xfde047, 2.5, 8.5, -2);
+    const parryRadius = hasSeraphim ? 4.5 : 3.1;
+    this.spawnShockwave(this.px, this.py + 0.65, 0xfde047, hasSeraphim ? 4.4 : 3.0);
+    this.burstParticles(this.px, this.py + 0.65, hasSeraphim ? 24 : 16, 0xfde047, 2.5, 8.5, -2);
 
     // Immediately deflect nearby enemy projectiles into homing golden counter-bolts
     let reflectedAny = false;
     for (const pr of this.projectiles) {
       if (pr.isDeflected || pr.life <= 0) continue;
       const d = Math.hypot(pr.x - this.px, pr.y - (this.py + 0.6));
-      if (d <= 3.1) {
+      if (d <= parryRadius) {
         this.deflectProjectile(pr);
         reflectedAny = true;
       }
+    }
+    if (reflectedAny && hasSeraphim) {
+      this.blessing = 'shield';
+      this.blessingTime = Math.max(this.blessingTime, 4);
+      this.blessingMaxTime = Math.max(this.blessingMaxTime, 4);
+      this.spawnPopup(this.px, this.py + 1.5, 'SERAPHIM AEGIS!', '#38BDF8', undefined, 1.05);
     }
     // Knock back & rattle nearby ground-level enemies
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       const d = Math.hypot(enemy.x - this.px, enemy.y - (this.py + 0.6));
-      if (d <= 2.65) {
+      if (d <= (hasSeraphim ? 3.7 : 2.65)) {
         this.damageOrDefeatEnemy(enemy, 'dash', 1);
         reflectedAny = true;
       }
@@ -1240,15 +1432,42 @@ export class AmberAscent3DEngine {
     this.emitHud(true);
   }
 
+  public triggerSmartMobility(): void {
+    if (this.phase !== 'playing') return;
+    if (this.dashCooldown <= 0 && this.dashTimer <= 0) {
+      this.triggerDash();
+      return;
+    }
+    if (this.tetherCooldown <= 0 && this.tetherTimer <= 0 && this.findTetherTarget()) {
+      this.triggerTether();
+    }
+  }
+
+  public triggerSmartUltimate(): void {
+    if (this.phase !== 'playing') return;
+    if (this.fury >= this.getNovaCost()) {
+      this.triggerNova();
+      return;
+    }
+    if (this.chronoCooldown <= 0 && this.chronoTimer <= 0) {
+      this.triggerChrono();
+    }
+  }
+
   private getTetherReach(): number {
     const tetherLvl = this.profile.upgrades.tether ?? 0;
-    return 11.2 + tetherLvl * 1.8 + (this.smartAssist ? 1.2 : 0);
+    return 11.2 + tetherLvl * 1.6 + (this.smartAssist ? 1.2 : 0);
   }
 
   private getTetherMaxCooldown(): number {
     const tetherLvl = this.profile.upgrades.tether ?? 0;
     const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
-    return 3.2 * Math.pow(0.86, tetherLvl) * chronoRelic;
+    return (
+      3.2 *
+      Math.max(0.45, 1 - tetherLvl * 0.1) *
+      chronoRelic *
+      this.getMasteryCooldownMult()
+    );
   }
 
   private findTetherTarget(): {
@@ -1330,6 +1549,7 @@ export class AmberAscent3DEngine {
     this.tetherTargetY = target.y;
     this.tetherEnemyId = target.enemyId;
     this.tethersUsed += 1;
+    this.advanceDirective('tethers', 1);
     this.invincible = Math.max(this.invincible, 0.38);
 
     if (target.x !== this.px) {
@@ -1393,14 +1613,16 @@ export class AmberAscent3DEngine {
 
   public triggerNova(): void {
     if (this.phase !== 'playing') return;
-    if (this.fury < 35) return;
+    const novaCost = this.getNovaCost();
+    if (this.fury < novaCost) return;
 
     this.sound.unlock();
     this.director.recordAbilityUse('nova', this.time);
-    this.fury = Math.max(0, this.fury - 35);
+    this.fury = Math.max(0, this.fury - novaCost);
     this.novasUsed += 1;
     const amp = this.hasRelic('nova_amplifier');
-    const blastRadius = amp ? 11.5 : 8.5;
+    const hasSupernova = (this.profile.upgrades.crucible ?? 0) >= 5;
+    const blastRadius = (amp ? 11.5 : 8.5) + (hasSupernova ? 1.5 : 0);
 
     const synergy = this.director.evaluateSynergy('nova', {
       currentTime: this.time,
@@ -1427,10 +1649,11 @@ export class AmberAscent3DEngine {
     this.burstParticles(this.px, this.py + 0.7, 36, 0xfde047, 6, 16);
 
     // Vaporize enemies & deal massive damage to Spire Wardens / Boss in blast radius
+    const baseNovaDmg = 3 + (hasSupernova ? 1 : 0);
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - this.px, enemy.y - this.py) <= blastRadius) {
-        this.damageOrDefeatEnemy(enemy, 'nova', Math.round(3 * bossDmgMult));
+        this.damageOrDefeatEnemy(enemy, 'nova', Math.round(baseNovaDmg * bossDmgMult));
       }
     }
     for (const proj of this.projectiles) {
@@ -1453,10 +1676,13 @@ export class AmberAscent3DEngine {
     if (this.chronoCooldown > 0 || this.chronoTimer > 0) return;
 
     this.sound.unlock();
-    const classDef = this.getHeroClassDef();
-    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
-    this.chronoTimer = 2.6;
-    this.chronoCooldown = 10.0 * chronoRelic * classDef.chronoCooldownMult;
+    const chronoLvl = this.profile.upgrades.chrono ?? 0;
+    this.chronoTimer = 2.6 + chronoLvl * 0.45;
+    this.chronoCooldown = this.getChronoMaxCooldown();
+    if (chronoLvl >= 5) {
+      this.jumpsUsed = 0;
+      this.spawnPopup(this.px, this.py + 1.4, 'TIMELESS FLOW!', '#60A5FA', 'AIR JUMPS RESET', 1.05);
+    }
     this.sound.playChronoStart();
     this.spawnShockwave(this.px, this.py + 0.6, 0x38bdf8, 5.4);
     this.burstParticles(this.px, this.py + 0.6, 20, 0x38bdf8, 3, 10);
@@ -1768,9 +1994,14 @@ export class AmberAscent3DEngine {
     const trialFuryBonus = this.trial === 'solar_blitz' ? 40 : 0;
     this.fury = Math.min(
       100,
-      (this.profile.upgrades.crucible ?? 0) * 20 + trialFuryBonus + classDef.startingFury
+      (this.profile.upgrades.crucible ?? 0) * 15 + trialFuryBonus + classDef.startingFury
     );
     this.aegisAutoTimer = 0;
+    this.goldenTitheCount = 0;
+    this.activeDirective = null;
+    this.directivesCompleted = 0;
+    this.directiveCooldown = 2.5;
+    this.directiveBaseFloor = this.startFloor;
 
     this.director.reset();
     this.cameraY = baseStartY + 4.2;
@@ -1805,9 +2036,12 @@ export class AmberAscent3DEngine {
     this.dashBoostMult = 1.0;
     this.novasUsed = 0;
     this.vampiricCounter = 0;
-    this.blessing = this.heroClass === 'vanguard' ? 'shield' : null;
-    this.blessingTime = this.heroClass === 'vanguard' ? 10 : 0;
-    this.blessingMaxTime = this.heroClass === 'vanguard' ? 10 : 8;
+    const hasGrandmasterAegis = this.getForgeMasteryLevel() >= 50;
+    const startWithShield = this.heroClass === 'vanguard' || hasGrandmasterAegis;
+    const startShieldDur = hasGrandmasterAegis ? 12 : 10;
+    this.blessing = startWithShield ? 'shield' : null;
+    this.blessingTime = startWithShield ? startShieldDur : 0;
+    this.blessingMaxTime = startWithShield ? startShieldDur : 8;
     this.activeRelics = [];
     this.draftChoices = [];
     this.pendingEndlessContinue = false;
@@ -2189,7 +2423,8 @@ export class AmberAscent3DEngine {
   }
 
   private addShake(amount: number): void {
-    this.shakeMag = Math.max(this.shakeMag, amount);
+    const scaled = this.reducedShake ? amount * 0.25 : amount;
+    this.shakeMag = Math.max(this.shakeMag, scaled);
   }
 
   private triggerHitstop(duration: number): void {
@@ -2444,11 +2679,20 @@ export class AmberAscent3DEngine {
     const trialThreatBoost =
       this.trial === 'iron_sovereign' ? 1.5 : this.trial === 'solar_blitz' ? 1.0 : 0;
     const zoneDef = getZoneForFloor(this.floor);
-    this.director.update(dt, this.climbed, this.combo, this.combo >= 5);
+    const feverNow = this.isFeverActive();
+    this.director.update(dt, this.climbed, this.combo, feverNow);
     this.threatLevel = Math.min(
       12,
       Math.max(1, Math.floor(1 + trialThreatBoost + (zoneDef.zone - 1) * 1.2 + this.elapsedSeconds / 55))
     );
+
+    // Live Spire Directives micro-loop
+    if (!this.activeDirective) {
+      this.directiveCooldown -= dt;
+      if (this.directiveCooldown <= 0) {
+        this.issueNextDirective();
+      }
+    }
 
     // Step adaptive procedural Spire music
     const hasLiveWarden = this.enemies.some(
@@ -2459,7 +2703,7 @@ export class AmberAscent3DEngine {
       this.threatLevel,
       hasLiveWarden,
       this.chronoTimer > 0,
-      this.combo >= 5
+      feverNow
     );
 
     // Aegis Capacitor relic auto-shield
@@ -2474,9 +2718,10 @@ export class AmberAscent3DEngine {
     // Dynamic Tower Event Director
     this.updateTowerEvents(dt);
 
-    // Combo decay
+    // Combo decay (Eternal Fever Lv 5 Capstone slows decay by 30%)
     if (this.comboTimer > 0) {
-      this.comboTimer -= dt;
+      const decayMult = (this.profile.upgrades.combo ?? 0) >= 5 ? 0.7 : 1.0;
+      this.comboTimer -= dt * decayMult;
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
@@ -2574,9 +2819,20 @@ export class AmberAscent3DEngine {
         if (this.tetherKind === 'enemy') {
           const tgt = this.enemies.find((e) => e.id === this.tetherEnemyId && e.alive);
           if (tgt) {
-            this.damageOrDefeatEnemy(tgt, 'dash', 2);
+            const hasApexReel = (this.profile.upgrades.tether ?? 0) >= 5;
+            this.damageOrDefeatEnemy(tgt, 'dash', hasApexReel ? 3 : 2);
+            if (hasApexReel) {
+              this.addFury(20);
+            }
             this.rewardStyle(65, tgt.x, tgt.y + 0.9);
-            this.spawnPopup(tgt.x, tgt.y + 0.9, 'TETHER STRIKE!', '#22D3EE', '+AIR RESET', 1.12);
+            this.spawnPopup(
+              tgt.x,
+              tgt.y + 0.9,
+              hasApexReel ? 'APEX REEL!' : 'TETHER STRIKE!',
+              '#22D3EE',
+              hasApexReel ? '+20% FURY · AIR RESET' : '+AIR RESET',
+              1.12
+            );
             this.spawnShockwave(tgt.x, tgt.y, 0x22d3ee, 3.4);
             this.burstParticles(tgt.x, tgt.y, 20, 0x22d3ee, 3, 11, -4);
             if (this.hasRelic('tether_overcharge')) {
@@ -2904,6 +3160,14 @@ export class AmberAscent3DEngine {
 
             if (pl.kind === 'shrine' && !pl.shrineUsed) {
               pl.shrineUsed = true;
+              if (this.hearts < this.maxHearts) {
+                this.hearts += 1;
+                this.spawnPopup(pl.x, pl.y + 1.1, 'SHRINE HEAL +1', '#34D399', 'RELIC AWAKENED', 1.08);
+              } else {
+                this.embers += 8;
+                this.grantBlessing('surge');
+                this.spawnPopup(pl.x, pl.y + 1.1, 'SHRINE SURGE', '#FDE047', '+8 EMBERS', 1.08);
+              }
               this.openRelicDraft('ANCIENT SHRINE');
             }
             break;
@@ -2946,13 +3210,16 @@ export class AmberAscent3DEngine {
     // 4. Update enemies & projectiles
     this.updateEnemiesAndProjectiles(wDt, prevY);
 
-    // 5. Collectibles & Magnet
+    // 5. Collectibles & Magnet (+1.8m Radius & +12% Pull per level; Lv 5 Sovereign Vacuum in Fever)
     const classDef = this.getHeroClassDef();
-    const baseMagnet = (this.profile.upgrades.magnet ?? 0) * 1.1 + classDef.magnetBonus;
+    const magnetLvl = this.profile.upgrades.magnet ?? 0;
+    const baseMagnet = magnetLvl * 1.8 + classDef.magnetBonus;
     const marketMagnet = this.floor >= 3 ? 2.6 : 0;
     const relicMagnet = this.hasRelic('magnet_core') ? 3.2 : 0;
     const surgeMagnet = this.blessing === 'surge' ? 5.2 : 0;
-    const magnetR = Math.max(baseMagnet + marketMagnet + relicMagnet, surgeMagnet);
+    const vacuumMagnet = magnetLvl >= 5 && this.isFeverActive() ? 18.0 : 0;
+    const magnetR = Math.max(baseMagnet + marketMagnet + relicMagnet, surgeMagnet, vacuumMagnet);
+    const pullSpeedMult = 1 + magnetLvl * 0.12;
 
     for (const item of this.items) {
       if (item.taken) continue;
@@ -2962,7 +3229,7 @@ export class AmberAscent3DEngine {
         const dy = this.py + 0.6 - item.y;
         const dist = Math.hypot(dx, dy);
         if (dist < magnetR && dist > 0.05) {
-          const pull = (1 - dist / magnetR) * 14 + 6.5;
+          const pull = ((1 - dist / magnetR) * 14 + 6.5) * pullSpeedMult;
           item.x += (dx / dist) * pull * dt;
           item.y += (dy / dist) * pull * dt;
           item.mesh.position.set(item.x, item.y, 0);
@@ -3147,10 +3414,11 @@ export class AmberAscent3DEngine {
   }
 
   private getMaxJumps(): number {
-    // Built-in Double Jump (2) + Hero Class (+1 for Strider) + Blessing (+1) + Phoenix Pinion Relic (+1)
+    // Built-in Double Jump (2) + Hero Class (+1 for Strider) + Mastery Lv 30 (+1) + Blessing (+1) + Phoenix Pinion Relic (+1)
     return (
       2 +
       this.getHeroClassDef().extraAirJumps +
+      (this.getForgeMasteryLevel() >= 30 ? 1 : 0) +
       (this.blessing === 'double' ? 1 : 0) +
       (this.hasRelic('phoenix_pinion') ? 1 : 0)
     );
@@ -3213,19 +3481,28 @@ export class AmberAscent3DEngine {
 
   private executeMeteorSlamImpact(x: number, y: number): void {
     this.slamsLanded += 1;
+    this.advanceDirective('slams_parries', 1);
     const crowned = this.hasRelic('meteor_crown');
     const classDef = this.getHeroClassDef();
+    const aegisLvl = this.profile.upgrades.aegis ?? 0;
+    const aegisRadiusMult = 1 + aegisLvl * 0.12;
+    const hasShatterQuake = aegisLvl >= 5;
+    const totalRadiusMult = classDef.slamRadiusMult * aegisRadiusMult;
+
     this.scaleX = 1.48;
     this.scaleY = 0.56;
     this.targetFov = crowned ? 56 : 54;
     this.triggerHitstop(crowned ? 0.055 : 0.045);
     this.addShake(crowned ? 0.68 : 0.52);
     this.sound.playMeteorSlamImpact();
-    this.spawnShockwave(x, y + 0.15, 0xff6b1a, (crowned ? 7.6 : 5.2) * classDef.slamRadiusMult);
-    this.spawnShockwave(x, y + 0.15, 0xfde047, (crowned ? 5.2 : 3.6) * classDef.slamRadiusMult);
+    this.spawnShockwave(x, y + 0.15, 0xff6b1a, (crowned ? 7.6 : 5.2) * totalRadiusMult);
+    this.spawnShockwave(x, y + 0.15, 0xfde047, (crowned ? 5.2 : 3.6) * totalRadiusMult);
+    if (hasShatterQuake) {
+      this.spawnShockwave(x, y + 0.25, 0xfb7185, (crowned ? 9.4 : 6.8) * totalRadiusMult);
+    }
     this.burstParticles(x, y + 0.2, crowned ? 38 : 26, 0xff6b1a, 4, 15, -10);
 
-    const blastR = (crowned ? 8.2 : 5.4) * classDef.slamRadiusMult;
+    const blastR = (crowned ? 8.2 : 5.4) * totalRadiusMult;
     let hits = 0;
     for (const proj of this.projectiles) {
       if (!proj.isDeflected && Math.hypot(proj.x - x, proj.y - y) <= blastR) {
@@ -3246,10 +3523,15 @@ export class AmberAscent3DEngine {
       this.spawnShockwave(x, y + 0.2, 0xff6b1a, 9.2);
     }
 
+    const aegisBonusDmg = (aegisLvl >= 3 ? 1 : 0) + (hasShatterQuake ? 1 : 0);
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       if (Math.hypot(enemy.x - x, enemy.y - y) <= blastR) {
-        this.damageOrDefeatEnemy(enemy, 'slam', Math.round((crowned ? 3 : 2) * bossDmgMult));
+        this.damageOrDefeatEnemy(
+          enemy,
+          'slam',
+          Math.round(((crowned ? 3 : 2) + aegisBonusDmg) * bossDmgMult)
+        );
       }
     }
     for (const item of this.items) {
@@ -3815,10 +4097,15 @@ export class AmberAscent3DEngine {
     }
 
     this.parriesLanded += 1;
-    const parryPts = Math.round(160 * this.director.getStyleMultiplier());
+    this.advanceDirective('slams_parries', 1);
+    const parryPts = Math.round(160 * this.director.getStyleMultiplier() * this.getScoreMult());
     this.score += parryPts;
     this.addFury(16);
-    this.dashCooldown = Math.max(0, this.dashCooldown - 0.9);
+    if ((this.profile.upgrades.thrusters ?? 0) >= 5) {
+      this.dashCooldown = Math.max(0, this.dashCooldown * 0.5);
+    } else {
+      this.dashCooldown = Math.max(0, this.dashCooldown - 0.9);
+    }
     this.rewardStyle(75, pr.x, pr.y + 0.6);
     this.spawnPopup(pr.x, pr.y + 0.7, 'SOLAR PARRY!', '#FDE047', `+${parryPts}`, 1.12);
     this.sound.playLockOnStrike();
@@ -3915,17 +4202,24 @@ export class AmberAscent3DEngine {
     const isFinalBoss = enemy.archetype === 'sovereign_boss';
     const isWarden = enemy.archetype === 'warden' || isFinalBoss;
     this.enemiesCrushed += 1;
+    this.advanceDirective('enemies', 1);
     if (isWarden) this.wardensSlain += 1;
     this.director.recordEnemyCrushed(isWarden);
+
+    // Thrusters Lv 5 Capstone: Twin Ignition refunds 50% Dash cooldown on any defeat
+    if ((this.profile.upgrades.thrusters ?? 0) >= 5 && this.dashCooldown > 0) {
+      this.dashCooldown *= 0.5;
+    }
 
     const zoneDef = getZoneForFloor(this.floor);
     const eclipseZoneMult = zoneDef.mutator === 'eclipse_shroud' ? 1.35 : 1.0;
     const scoreMult =
       (this.floor >= 56 ? 2 : this.floor >= 23 ? 1.5 : 1) *
-      (this.combo >= 5 ? 1.5 : 1) *
+      (this.isFeverActive() ? 1.5 : 1) *
       (this.activeEvent === 'eclipse' ? 2 : 1) *
       eclipseZoneMult *
-      this.director.getStyleMultiplier();
+      this.director.getStyleMultiplier() *
+      this.getScoreMult();
     const basePts = isFinalBoss ? 1200 : isWarden ? 360 : enemy.archetype === 'wisp' ? 35 : 55;
     const pts = Math.round(basePts * scoreMult);
     this.score += pts;
@@ -3979,11 +4273,15 @@ export class AmberAscent3DEngine {
   private addFury(amount: number): void {
     const zoneDef = getZoneForFloor(this.floor);
     const clutchBonus = this.hearts === 1 ? 1.35 : 1.0;
+    const crucibleMult = 1 + (this.profile.upgrades.crucible ?? 0) * 0.15;
+    const masteryFuryMult = this.getForgeMasteryLevel() >= 40 ? 1.25 : 1.0;
     const mult =
       (this.hasRelic('nova_amplifier') ? 1.45 : 1) *
       (this.activeEvent === 'eclipse' ? 1.5 : 1) *
       (zoneDef.mutator === 'eclipse_shroud' ? 1.3 : 1) *
-      clutchBonus;
+      clutchBonus *
+      crucibleMult *
+      masteryFuryMult;
     this.fury = Math.min(100, this.fury + amount * mult);
   }
 
@@ -3992,17 +4290,32 @@ export class AmberAscent3DEngine {
     item.mesh.visible = false;
 
     if (item.kind === 'ember') {
+      const comboLvl = this.profile.upgrades.combo ?? 0;
       this.combo += 1;
-      this.comboTimer = 2.6;
+      this.comboTimer = 2.6 + comboLvl * 0.75;
       this.maxComboReached = Math.max(this.maxComboReached, this.combo);
 
       const greedBonus = this.hasRelic('golden_greed') && Math.random() < 0.25 ? 1 : 0;
       const emberGain = (this.blessing === 'surge' ? 2 : 1) + greedBonus;
       this.embers += emberGain;
+      this.advanceDirective('embers', emberGain);
+      this.advanceDirective('combo', this.combo, true);
+
+      // Vault Fortune Lv 5 Capstone: Golden Tithe (every 20 Embers erupts +5 Embers & +15% Fury)
+      if ((this.profile.upgrades.fortune ?? 0) >= 5) {
+        this.goldenTitheCount += emberGain;
+        if (this.goldenTitheCount >= 20) {
+          this.goldenTitheCount -= 20;
+          this.embers += 5;
+          this.addFury(15);
+          this.spawnPopup(item.x, item.y + 1.0, 'GOLDEN TITHE!', '#34D399', '+5 EMBERS · +15% FURY', 1.08);
+          this.spawnShockwave(item.x, item.y, 0x34d399, 3.0);
+        }
+      }
 
       const marketMult = this.floor >= 3 ? 1.5 : 1;
       const throneMult = this.floor >= 5 ? 2 : 1;
-      const feverMult = this.combo >= 5 ? 1.5 : 1;
+      const feverMult = this.isFeverActive() ? 1.5 : 1;
       const greedMult = this.hasRelic('golden_greed') ? 1.5 : 1;
       const eclipseMult = this.activeEvent === 'eclipse' ? 2 : 1;
       const pts = Math.round(
@@ -4012,13 +4325,15 @@ export class AmberAscent3DEngine {
           feverMult *
           greedMult *
           eclipseMult *
-          this.director.getStyleMultiplier()
+          this.director.getStyleMultiplier() *
+          this.getScoreMult()
       );
       this.score += pts;
       this.addFury(8);
       this.rewardStyle(14 + Math.min(16, this.combo * 1.5), item.x, item.y + 0.5);
       this.sound.playEmber(this.combo);
-      if (this.combo === 5 || this.combo === 10 || this.combo === 15) {
+      const feverTrigger = comboLvl >= 5 ? 4 : 5;
+      if (this.combo === feverTrigger || this.combo === 10 || this.combo === 15) {
         this.sound.playComboMilestone(this.combo);
         this.spawnPopup(item.x, item.y + 0.9, `${this.combo}x FEVER!`, '#FDE047', undefined, 1.08);
       }
@@ -4041,6 +4356,7 @@ export class AmberAscent3DEngine {
 
   private claimFloor(newFloor: number): void {
     this.floor = newFloor;
+    this.advanceDirective('climb_floors', Math.max(0, newFloor - this.directiveBaseFloor), true);
     const zoneDef = getZoneForFloor(newFloor);
 
     // Floor 88 Campaign Final Boss Arena Trigger!
@@ -4063,6 +4379,12 @@ export class AmberAscent3DEngine {
         this.hearts = Math.min(this.maxHearts, this.hearts + 1);
       } else if (zoneDef.zone === 4 || zoneDef.zone === 7) {
         this.grantBlessing('shield');
+      }
+
+      // Heartstone Vitality Lv 5 Capstone: Immortal Hearth heals +1 Heart every new Zone
+      if ((this.profile.upgrades.vitality ?? 0) >= 5 && this.hearts < this.maxHearts) {
+        this.hearts = Math.min(this.maxHearts, this.hearts + 1);
+        this.spawnPopup(this.px, this.py + 1.5, 'IMMORTAL HEARTH +1', '#FB7185', undefined, 1.05);
       }
 
       // Adaptive Spire Warden encounters at Zones 3, 5, 7 (or every zone transition in Iron Sovereign)
@@ -4111,10 +4433,11 @@ export class AmberAscent3DEngine {
   private damagePlayer(source: string): void {
     if (this.invincible > 0) return;
 
+    const graceMult = 1 + (this.profile.upgrades.vitality ?? 0) * 0.06;
     if (this.blessing === 'shield') {
       this.blessing = null;
       this.blessingTime = 0;
-      this.invincible = 1.1;
+      this.invincible = 1.1 * graceMult;
       this.sound.playShieldBreak();
       this.triggerHitstop(0.05);
       this.addShake(0.38);
@@ -4128,7 +4451,7 @@ export class AmberAscent3DEngine {
     this.combo = 0;
     this.director.recordPlayerHit();
     this.lastAnnouncedStyleRank = this.director.getStyleRank();
-    this.invincible = 1.5;
+    this.invincible = 1.5 * graceMult;
     this.hitFlash = 0.25;
     this.sound.playHit();
     this.triggerHitstop(0.06);
@@ -4377,15 +4700,13 @@ export class AmberAscent3DEngine {
       rig.shieldRingB.rotation.z -= dt * 2.2;
     }
 
-    rig.feverRing.visible = this.combo >= 5 || this.blessing === 'surge';
+    rig.feverRing.visible = this.isFeverActive() || this.blessing === 'surge';
     if (rig.feverRing.visible) {
       rig.feverRing.rotation.z += dt * 3.5;
     }
 
     // Diegetic 360° Orbiting Dash Orbs on the knight (3 crystalline charge orbs)
-    const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
-    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
-    const dashMaxCd = 2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic;
+    const dashMaxCd = this.getDashMaxCooldown();
     const dashReadyFrac =
       this.dashCooldown <= 0.01 ? 1 : clamp(1 - this.dashCooldown / Math.max(0.1, dashMaxCd), 0, 1);
     const activeSyn = this.director.getActiveSynergy();
@@ -4417,9 +4738,9 @@ export class AmberAscent3DEngine {
     // Move dynamic hero point light & shadow key light with player
     this.heroLight.position.set(this.px, this.py + 0.9, 1.5);
     this.heroLight.color.setHex(
-      this.chronoTimer > 0 ? 0x38bdf8 : this.combo >= 5 ? 0xfde047 : this.realm.trimEmissive
+      this.chronoTimer > 0 ? 0x38bdf8 : this.isFeverActive() ? 0xfde047 : this.realm.trimEmissive
     );
-    this.heroLight.intensity = this.combo >= 5 ? 5.8 : 4.2;
+    this.heroLight.intensity = this.isFeverActive() ? 5.8 : 4.2;
 
     this.keyLight.position.set(8, this.cameraY + 12, 12);
     this.keyLight.target.position.set(0, this.cameraY, 0);
@@ -4870,9 +5191,6 @@ export class AmberAscent3DEngine {
   }
 
   private emitHud(force: boolean): void {
-    const classDef = this.getHeroClassDef();
-    const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
-    const chronoRelic = this.hasRelic('chrono_greaves') ? 0.65 : 1;
     const maxJumps = this.getMaxJumps();
     const jumpsRemaining = Math.max(0, maxJumps - this.jumpsUsed);
 
@@ -4926,8 +5244,9 @@ export class AmberAscent3DEngine {
       polaritySign,
       altitudeMeters: Math.floor(this.climbed * 10),
       combo: this.combo,
-      feverActive: this.combo >= 5,
+      feverActive: this.isFeverActive(),
       fury: Math.floor(this.fury),
+      novaCost: this.getNovaCost(),
       flowScore: this.director.getFlowScore(),
       flowBand: this.director.getFlowBand(),
       styleRank: this.director.getStyleRank(),
@@ -4945,6 +5264,8 @@ export class AmberAscent3DEngine {
         scale,
       })),
       activeSynergy: this.director.getActiveSynergy(),
+      activeDirective: this.activeDirective ? { ...this.activeDirective } : null,
+      directivesCompleted: this.directivesCompleted,
       jumpsRemaining,
       maxJumps,
       onGround: this.onGround,
@@ -4954,9 +5275,7 @@ export class AmberAscent3DEngine {
       slamCooldown: Number(this.slamCooldown.toFixed(1)),
       parryActive: this.parryTimer > 0,
       parryCooldown: Number(this.parryCooldown.toFixed(1)),
-      parryMaxCooldown: Number(
-        Math.max(0.85, 1.6 - (this.profile.upgrades.wings ?? 0) * 0.18).toFixed(2)
-      ),
+      parryMaxCooldown: Number(this.getParryMaxCooldown().toFixed(2)),
       tetherActive: this.tetherTimer > 0,
       tetherCooldown: Number(this.tetherCooldown.toFixed(1)),
       tetherMaxCooldown: Number(this.getTetherMaxCooldown().toFixed(1)),
@@ -4980,11 +5299,9 @@ export class AmberAscent3DEngine {
       orbitAngleDeg: Math.round(normDeg),
       cameraZoom: Number(this.orbitTargetZoom.toFixed(2)),
       dashCooldown: Number(this.dashCooldown.toFixed(1)),
-      dashMaxCooldown: Number(
-        (2.2 * Math.pow(0.85, thrusterLvl) * chronoRelic * classDef.dashCooldownMult).toFixed(1)
-      ),
+      dashMaxCooldown: Number(this.getDashMaxCooldown().toFixed(1)),
       chronoCooldown: Number(this.chronoCooldown.toFixed(1)),
-      chronoMaxCooldown: Number((10.0 * chronoRelic * classDef.chronoCooldownMult).toFixed(1)),
+      chronoMaxCooldown: Number(this.getChronoMaxCooldown().toFixed(1)),
       chronoActive: this.chronoTimer > 0,
       blessing: this.blessing,
       blessingTime: Math.ceil(this.blessingTime),

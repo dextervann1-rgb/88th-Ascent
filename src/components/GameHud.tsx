@@ -45,6 +45,7 @@ import { VirtualJoystick } from './VirtualJoystick';
 
 interface GameHudProps {
   hud: HudSnapshot;
+  isFirstRun: boolean;
   muted: boolean;
   musicEnabled: boolean;
   controlSettings: ControlSettings;
@@ -57,6 +58,8 @@ interface GameHudProps {
   onTriggerParryOrSlam: () => void;
   onTriggerTether: () => void;
   onTriggerDash: () => void;
+  onTriggerSmartMobility: () => void;
+  onTriggerSmartUltimate: () => void;
   onTriggerNova: () => void;
   onTriggerChrono: () => void;
   onCycleCamera: () => void;
@@ -339,6 +342,7 @@ function RadialActionOrb({
 
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
+  isFirstRun,
   muted,
   musicEnabled,
   controlSettings,
@@ -351,6 +355,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTriggerParryOrSlam,
   onTriggerTether,
   onTriggerDash,
+  onTriggerSmartMobility,
+  onTriggerSmartUltimate,
   onTriggerNova,
   onTriggerChrono,
   onCycleCamera,
@@ -400,7 +406,9 @@ export const GameHud: React.FC<GameHudProps> = ({
       ? 100
       : Math.max(0, Math.min(100, (1 - hud.slamCooldown / 1.3) * 100));
 
-  const novaReady = hud.fury >= 35;
+  const novaCost = Math.max(1, hud.novaCost || 35);
+  const novaReady = hud.fury >= novaCost;
+  const novaChargePct = Math.min(100, (hud.fury / novaCost) * 100);
   const chronoReady = hud.chronoCooldown <= 0.01 && !hud.chronoActive;
   const chronoPct = hud.chronoActive
     ? 100
@@ -410,6 +418,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           0,
           Math.min(100, (1 - hud.chronoCooldown / Math.max(0.1, hud.chronoMaxCooldown)) * 100)
         );
+
+  // Smart Mobility & Smart Ultimate state for Simple Mode
+  const smartMobilityIsTether = !dashReady && tetherReady;
+  const smartMobilityReady = dashReady || tetherReady;
+  const smartUltimateIsNova = novaReady || (!chronoReady && !hud.chronoActive);
+  const smartUltimateReady = novaReady || chronoReady;
 
   const activeEventMeta = hud.activeEvent !== 'none' ? EVENT_LABELS[hud.activeEvent] : null;
   const flowColor =
@@ -556,6 +570,36 @@ export const GameHud: React.FC<GameHudProps> = ({
               }}
             />
           </div>
+
+          {/* Live Spire Directive Micro-Loop Tracker */}
+          {hud.activeDirective && (
+            <div className="mt-1 border-t border-white/10 pt-1.5">
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span
+                  className="font-semibold truncate max-w-[140px]"
+                  style={{ color: hud.activeDirective.accentHex }}
+                >
+                  {hud.activeDirective.detail}
+                </span>
+                <span className="font-mono-num font-bold text-[#FAF5EE]/85 shrink-0">
+                  {Math.min(hud.activeDirective.progress, hud.activeDirective.target)}/
+                  {hud.activeDirective.target}
+                </span>
+              </div>
+              <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      (hud.activeDirective.progress / Math.max(1, hud.activeDirective.target)) * 100
+                    )}%`,
+                    backgroundColor: hud.activeDirective.accentHex,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Top-Center: 8-Zone Progress, Active Mutator, Warden Adaptation & Synergy Callout */}
@@ -824,11 +868,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <div className="mb-1.5 text-[10px] font-medium text-[#FAF5EE]/60">
                   Control Layout
                 </div>
-                <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-[#150e0b] p-1">
+                <div className="grid grid-cols-4 gap-1 rounded-lg border border-white/10 bg-[#150e0b] p-1">
                   {(
                     [
-                      { id: 'radial', label: 'Radial Arc' },
-                      { id: 'dock', label: 'Tactical' },
+                      { id: 'simple', label: 'Simple' },
+                      { id: 'radial', label: 'Pro Arc' },
+                      { id: 'dock', label: 'Dock' },
                       { id: 'zen', label: 'Zen' },
                     ] as { id: ControlLayoutMode; label: string }[]
                   ).map((opt) => (
@@ -836,7 +881,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => patchSettings({ layout: opt.id })}
-                      className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`rounded-md py-1.5 text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         controlSettings.layout === opt.id
                           ? 'bg-[#2a170d] text-[#FDE047] border border-[#FF6B1A]/50'
                           : 'text-[#FAF5EE]/65 hover:text-white'
@@ -934,6 +979,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                     label: 'Flick-to-Dash',
                     desc: 'Fast stick throw triggers Solar Dash',
                   },
+                  {
+                    key: 'reducedShake' as const,
+                    label: 'Reduced Screen Shake',
+                    desc: 'Softens impact camera shake for comfort',
+                  },
                 ].map((item) => {
                   const active = controlSettings[item.key];
                   return (
@@ -961,7 +1011,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
               {/* Footer: Quick Keys + Reset */}
               <div className="flex items-center justify-between border-t border-white/10 pt-2 text-[10px] text-[#FAF5EE]/55">
-                <span>G / R-Click Tether · Hold Space Glide</span>
+                <span>Space Jump/Glide · Shift Dash · S Parry/Slam</span>
                 <button
                   type="button"
                   onClick={() => onUpdateControlSettings({ ...DEFAULT_CONTROL_SETTINGS })}
@@ -1076,8 +1126,239 @@ export const GameHud: React.FC<GameHudProps> = ({
             />
           </div>
 
-          {/* ACTION CLUSTER: RADIAL ARC MODE (Curved Natural Thumb Fan) */}
-          {controlSettings.layout === 'radial' ? (
+          {/* SUBTLE FIRST-RUN QUICK TIP (Floors 1-2 only, non-blocking) */}
+          {isFirstRun && hud.floor <= 2 && (
+            <div className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 hidden md:flex items-center gap-2 rounded-xl border border-white/12 bg-[#0d0806]/86 px-3.5 py-1.5 text-[11px] text-[#FAF5EE]/80 shadow-lg whitespace-nowrap">
+              <span className="text-[#38BDF8] font-semibold">Move</span>
+              <span>Stick / A-D</span>
+              <span className="text-white/20">·</span>
+              <span className="text-[#38BDF8] font-semibold">Jump / Glide</span>
+              <span>Space</span>
+              <span className="text-white/20">·</span>
+              <span className="text-[#FF8C42] font-semibold">Dash / Snap</span>
+              <span>Shift</span>
+              <span className="text-white/20">·</span>
+              <span className="text-[#FDE047] font-semibold">Parry / Slam</span>
+              <span>S</span>
+            </div>
+          )}
+
+          {/* ACTION CLUSTER: SIMPLE USER-FRIENDLY SMART MODE (Default: 3 Big Buttons + Smart Ultimate) */}
+          {controlSettings.layout === 'simple' ? (
+            <div
+              className={`pointer-events-none fixed bottom-3.5 sm:bottom-5 h-[192px] w-[198px] ${
+                isMirrored
+                  ? 'left-3.5 sm:left-5 origin-bottom-left'
+                  : 'right-3.5 sm:right-5 origin-bottom-right'
+              }`}
+              style={{
+                opacity: controlSettings.opacity,
+                transform: `scale(${controlSettings.scale})`,
+              }}
+            >
+              {/* 1. BIG PRIMARY JUMP / HOLD-GLIDE ORB */}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onJumpButtonHeld(true);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  onJumpButtonHeld(false);
+                }}
+                onPointerCancel={() => onJumpButtonHeld(false)}
+                onPointerLeave={() => onJumpButtonHeld(false)}
+                title="Tap to Jump / Double Jump / Wall-Kick · Hold midair to Glide (Space)"
+                className={`pointer-events-auto absolute bottom-0 flex flex-col items-center justify-center rounded-full text-center shadow-2xl transition-transform active:scale-94 cursor-pointer touch-none ${
+                  isMirrored ? 'left-0' : 'right-0'
+                }`}
+                style={{
+                  width: '90px',
+                  height: '90px',
+                  background: hud.gliding
+                    ? 'radial-gradient(circle at 35% 30%, #164e63 0%, #082f49 70%, #04131f 100%)'
+                    : 'radial-gradient(circle at 35% 30%, #102a42 0%, #0a1826 70%, #060d14 100%)',
+                  boxShadow: hud.gliding
+                    ? '0 8px 24px rgba(0,0,0,0.78), 0 0 18px rgba(56,189,248,0.55)'
+                    : '0 8px 22px rgba(0,0,0,0.75)',
+                }}
+              >
+                <svg
+                  width={90}
+                  height={90}
+                  viewBox="0 0 90 90"
+                  className="pointer-events-none absolute inset-0 -rotate-90"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx={45}
+                    cy={45}
+                    r={41}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.12)"
+                    strokeWidth="3.5"
+                  />
+                  <circle
+                    cx={45}
+                    cy={45}
+                    r={41}
+                    fill="none"
+                    stroke={hud.gliding ? '#FDE047' : '#38BDF8'}
+                    strokeWidth="4"
+                    strokeDasharray={2 * Math.PI * 41}
+                    strokeDashoffset={2 * Math.PI * 41 * (1 - jumpChargeFrac)}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <div className="relative z-10 flex flex-col items-center">
+                  {hud.gliding ? (
+                    <Feather className="h-5 w-5 text-[#FDE047]" />
+                  ) : (
+                    <ArrowUp className="h-5 w-5 text-[#38BDF8]" />
+                  )}
+                  <span className="font-display text-xs font-bold text-[#FAF5EE] leading-tight">
+                    {hud.gliding ? 'Glide' : hud.wallSliding ? 'Kick' : 'Jump'}
+                  </span>
+                  <span className="font-mono-num text-[9px] font-semibold text-[#7DD3FC]">
+                    {hud.jumpsRemaining}/{hud.maxJumps} · Hold
+                  </span>
+                </div>
+              </button>
+
+              {/* 2. SMART MOBILITY ORB (Dash / Snap, auto-switches to Tether when Dash is recharging) */}
+              <div
+                className="pointer-events-auto absolute"
+                style={{
+                  bottom: '8px',
+                  ...(isMirrored ? { left: '104px' } : { right: '104px' }),
+                }}
+              >
+                <RadialActionOrb
+                  label={
+                    smartMobilityIsTether
+                      ? hud.tetherTargetKind === 'enemy'
+                        ? 'Strike'
+                        : 'Vault'
+                      : dashReady && hud.lockOnActive
+                        ? 'Snap'
+                        : 'Dash'
+                  }
+                  hotkey={
+                    smartMobilityIsTether
+                      ? 'G'
+                      : dashReady
+                        ? 'Shift'
+                        : `${hud.dashCooldown.toFixed(1)}s`
+                  }
+                  pct={smartMobilityIsTether ? tetherPct : dashPct}
+                  accent={
+                    smartMobilityIsTether
+                      ? '#22D3EE'
+                      : hud.lockOnActive
+                        ? '#FDE047'
+                        : '#FF8C42'
+                  }
+                  ready={smartMobilityReady}
+                  highlighted={smartMobilityIsTether || (dashReady && hud.lockOnActive)}
+                  size={66}
+                  bgHex={smartMobilityIsTether ? 'rgba(8,29,38,0.94)' : undefined}
+                  onClick={onTriggerSmartMobility}
+                  title="Smart Mobility: Solar Dash (auto-snaps to enemies) or Kinetic Tether when Dash is recharging"
+                >
+                  {smartMobilityIsTether ? (
+                    <Anchor className="h-4 w-4 text-[#22D3EE]" />
+                  ) : (
+                    <Wind
+                      className="h-4 w-4"
+                      style={{ color: dashReady && hud.lockOnActive ? '#FDE047' : '#FF8C42' }}
+                    />
+                  )}
+                </RadialActionOrb>
+              </div>
+
+              {/* 3. CONTEXT PARRY / SLAM ORB */}
+              <div
+                className="pointer-events-auto absolute"
+                style={{
+                  bottom: '104px',
+                  ...(isMirrored ? { left: '14px' } : { right: '14px' }),
+                }}
+              >
+                <RadialActionOrb
+                  label={isParryMode ? 'Parry' : 'Slam'}
+                  hotkey={
+                    slamOrParryReady
+                      ? 'S'
+                      : `${(isParryMode ? hud.parryCooldown : hud.slamCooldown).toFixed(1)}s`
+                  }
+                  pct={slamOrParryPct}
+                  accent={isParryMode ? '#FDE047' : '#FB7185'}
+                  ready={slamOrParryReady}
+                  highlighted={hud.parryActive || hud.slamActive}
+                  size={64}
+                  bgHex={isParryMode ? 'rgba(30,22,8,0.92)' : 'rgba(28,10,14,0.92)'}
+                  onClick={onTriggerParryOrSlam}
+                  title={
+                    isParryMode
+                      ? 'Solar Parry (S): Reflect enemy shots'
+                      : 'Meteor Slam (S): High-speed diving shockwave'
+                  }
+                >
+                  {isParryMode ? (
+                    <Shield className="h-4 w-4 text-[#FDE047]" />
+                  ) : (
+                    <ArrowDown className="h-4 w-4 text-[#FB7185]" />
+                  )}
+                </RadialActionOrb>
+              </div>
+
+              {/* 4. SMART ULTIMATE ORB (Ember Nova when charged, else Chrono Slow) */}
+              <div
+                className="pointer-events-auto absolute"
+                style={{
+                  bottom: '92px',
+                  ...(isMirrored ? { left: '96px' } : { right: '96px' }),
+                }}
+              >
+                <RadialActionOrb
+                  label={smartUltimateIsNova ? 'Nova' : 'Chrono'}
+                  hotkey={
+                    novaReady
+                      ? 'Q'
+                      : hud.chronoActive
+                        ? 'ON'
+                        : chronoReady
+                          ? 'C'
+                          : `${Math.round(hud.fury)}%`
+                  }
+                  pct={smartUltimateIsNova ? novaChargePct : chronoPct}
+                  accent={smartUltimateIsNova ? '#FDE047' : '#38BDF8'}
+                  ready={smartUltimateReady}
+                  highlighted={novaReady || hud.chronoActive}
+                  size={58}
+                  bgHex={
+                    novaReady
+                      ? 'rgba(38,20,9,0.95)'
+                      : hud.chronoActive || chronoReady
+                        ? 'rgba(10,28,41,0.94)'
+                        : 'rgba(13,8,6,0.88)'
+                  }
+                  onClick={onTriggerSmartUltimate}
+                  title="Smart Ultimate: Unleashes Ember Nova when Fury is charged, or Chrono Slow when ready"
+                >
+                  {smartUltimateIsNova ? (
+                    <Flame
+                      className="h-4 w-4"
+                      style={{ color: novaReady ? '#FDE047' : '#A1A1AA' }}
+                    />
+                  ) : (
+                    <Clock className="h-4 w-4 text-[#38BDF8]" />
+                  )}
+                </RadialActionOrb>
+              </div>
+            </div>
+          ) : controlSettings.layout === 'radial' ? (
             <div
               className={`pointer-events-none fixed bottom-3.5 sm:bottom-5 h-[204px] w-[220px] ${
                 isMirrored
@@ -1276,15 +1557,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 <RadialActionOrb
                   label="Nova"
-                  hotkey={novaReady ? 'Q' : `${Math.round(hud.fury)}%`}
-                  pct={hud.fury}
+                  hotkey={novaReady ? 'Q' : `${Math.round(hud.fury)}/${novaCost}`}
+                  pct={novaChargePct}
                   accent="#FDE047"
                   ready={novaReady}
                   highlighted={novaReady}
                   size={54}
                   bgHex={novaReady ? 'rgba(38,20,9,0.94)' : 'rgba(13,8,6,0.88)'}
                   onClick={onTriggerNova}
-                  title="Ember Nova (Q): Unleash molten radial detonation & magnetic ember pull"
+                  title={`Ember Nova (Q · ${novaCost} Fury): Unleash molten radial detonation & magnetic ember pull`}
                 >
                   <Flame
                     className="h-3.5 w-3.5"
@@ -1378,7 +1659,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div className="flex items-center justify-between text-[11px] font-semibold">
                     <Flame className="h-3.5 w-3.5" style={{ color: novaReady ? '#FDE047' : '#A1A1AA' }} />
                     <span className="font-mono-num text-[10px] text-[#FDE047]">
-                      {novaReady ? 'Q' : `${Math.round(hud.fury)}%`}
+                      {novaReady ? 'Q' : `${Math.round(hud.fury)}/${novaCost}`}
                     </span>
                   </div>
                   <div className="flex flex-col gap-0.5">
@@ -1387,7 +1668,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       <div
                         className="h-full"
                         style={{
-                          width: `${hud.fury}%`,
+                          width: `${novaChargePct}%`,
                           background: novaReady
                             ? 'linear-gradient(90deg, #FF6B1A, #FDE047)'
                             : '#9A5B25',
