@@ -33,6 +33,7 @@ import {
   CAMPAIGN_ZONES,
   CameraPreset,
   ContractDef,
+  DailyQuestDef,
   DirectiveMetric,
   DistrictBanner,
   FloatingPopup,
@@ -264,6 +265,8 @@ export class AmberAscent3DEngine {
   private tetherReticleGroup: THREE.Group;
   private tetherReticleMat: THREE.MeshBasicMaterial;
   private abyssPlane: THREE.Group;
+  private recordBeaconGroup: THREE.Group;
+  private recordBeaconMat: THREE.MeshBasicMaterial;
   private particleInstanced: THREE.InstancedMesh;
   private particles: PooledParticle[] = [];
   private shockwaves: ShockwaveRing[] = [];
@@ -409,6 +412,12 @@ export class AmberAscent3DEngine {
   private causeOfDefeat = '';
   private runBankedEmbers = 0;
   private newlyCompletedContracts: ContractDef[] = [];
+  private newlyCompletedDailyQuests: DailyQuestDef[] = [];
+  private runXpEarned = 0;
+  private runRankedUpTo: number | null = null;
+  private isNewRecordFloor = false;
+  private recordFloorTarget = 0;
+  private recordFloorBroken = false;
   private runGrade: RunGradeSummary | null = null;
   private isNewBestScore = false;
   private lastAnnouncedStyleRank: StyleRank = 'D';
@@ -656,6 +665,29 @@ export class AmberAscent3DEngine {
     this.abyssPlane.position.set(0, -6, 0);
     this.scene.add(this.abyssPlane);
 
+    // 3D Personal Best Beacon Ring (shattered mid-run when player beats their highest floor)
+    this.recordBeaconGroup = new THREE.Group();
+    this.recordBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beaconRing = new THREE.Mesh(
+      new THREE.TorusGeometry(SHAFT_HALF_W - 0.35, 0.065, 10, 48),
+      this.recordBeaconMat
+    );
+    beaconRing.rotation.x = Math.PI / 2;
+    const beaconGemGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const beaconLeft = new THREE.Mesh(beaconGemGeo, this.recordBeaconMat);
+    beaconLeft.position.set(-(SHAFT_HALF_W - 0.5), 0, 0);
+    const beaconRight = new THREE.Mesh(beaconGemGeo, this.recordBeaconMat);
+    beaconRight.position.set(SHAFT_HALF_W - 0.5, 0, 0);
+    this.recordBeaconGroup.add(beaconRing, beaconLeft, beaconRight);
+    this.recordBeaconGroup.visible = false;
+    this.scene.add(this.recordBeaconGroup);
+
     // Pooled InstancedMesh 3D Particles
     const pGeo = new THREE.OctahedronGeometry(0.14, 0);
     const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -798,6 +830,14 @@ export class AmberAscent3DEngine {
       if (child instanceof THREE.Mesh) child.geometry.dispose();
     });
     this.tetherReticleMat.dispose();
+    const disposedRecordGeos = new Set<THREE.BufferGeometry>();
+    this.recordBeaconGroup.children.forEach((child) => {
+      if (child instanceof THREE.Mesh && !disposedRecordGeos.has(child.geometry)) {
+        disposedRecordGeos.add(child.geometry);
+        child.geometry.dispose();
+      }
+    });
+    this.recordBeaconMat.dispose();
     this.shockwaves.forEach((s) => s.mat.dispose());
     this.envRT?.dispose();
     disposeMaterialPalette(this.palette);
@@ -1037,16 +1077,30 @@ export class AmberAscent3DEngine {
       bonusNote = `Aegis Shield · +${dir.rewardEmbers} Embers`;
     }
 
-    this.sound.playComboMilestone(10);
+    const isOverdrive = this.directivesCompleted % 3 === 0;
+    if (isOverdrive) {
+      this.addFury(25);
+      this.grantBlessing('surge');
+      bonusNote = `OVERDRIVE · 2x Embers & +60% Fury`;
+      this.showBanner(
+        `SOVEREIGN OVERDRIVE x${Math.floor(this.directivesCompleted / 3)}`,
+        '3 Directives Chain · Solar Surge 2x Embers + Bonus Fury',
+        '#FDE047'
+      );
+      this.spawnShockwave(this.px, this.py + 0.6, 0xfde047, 6.0);
+      this.burstParticles(this.px, this.py + 0.6, 30, 0xfde047, 4, 14, -4);
+    }
+
+    this.sound.playComboMilestone(isOverdrive ? 20 : 10);
     this.spawnShockwave(this.px, this.py + 0.6, 0x34d399, 4.4);
     this.burstParticles(this.px, this.py + 0.6, 22, 0x34d399, 3, 11, -4);
     this.spawnPopup(
       this.px,
       this.py + 1.5,
-      `DIRECTIVE COMPLETE!`,
-      '#34D399',
+      isOverdrive ? `SOVEREIGN OVERDRIVE!` : `DIRECTIVE COMPLETE!`,
+      isOverdrive ? '#FDE047' : '#34D399',
       bonusNote,
-      1.14
+      isOverdrive ? 1.24 : 1.14
     );
     this.emitHud(true);
   }
@@ -2048,6 +2102,21 @@ export class AmberAscent3DEngine {
     this.causeOfDefeat = '';
     this.runBankedEmbers = 0;
     this.newlyCompletedContracts = [];
+    this.newlyCompletedDailyQuests = [];
+    this.runXpEarned = 0;
+    this.runRankedUpTo = null;
+    this.isNewRecordFloor = false;
+    this.recordFloorTarget =
+      this.profile.totalRuns > 0 && this.profile.highestFloor >= 2 && this.profile.highestFloor > this.startFloor
+        ? this.profile.highestFloor
+        : 0;
+    this.recordFloorBroken = false;
+    if (this.recordFloorTarget >= 2) {
+      this.recordBeaconGroup.position.set(0, (this.recordFloorTarget - 1) * FLOOR_STEP_UNITS + 0.5, 0);
+      this.recordBeaconGroup.visible = true;
+    } else {
+      this.recordBeaconGroup.visible = false;
+    }
     this.runGrade = null;
     this.isNewBestScore = false;
     this.lastAnnouncedStyleRank = 'D';
@@ -4357,6 +4426,28 @@ export class AmberAscent3DEngine {
   private claimFloor(newFloor: number): void {
     this.floor = newFloor;
     this.advanceDirective('climb_floors', Math.max(0, newFloor - this.directiveBaseFloor), true);
+
+    // Shatter the 3D Personal Best Beacon Ring when climbing past previous highest floor!
+    if (!this.recordFloorBroken && this.recordFloorTarget >= 2 && newFloor > this.recordFloorTarget) {
+      this.recordFloorBroken = true;
+      this.isNewRecordFloor = true;
+      this.recordBeaconGroup.visible = false;
+      this.score += Math.round(200 * this.getScoreMult());
+      this.addFury(20);
+      this.sound.playEightyEighthFanfare();
+      this.addShake(0.32);
+      this.spawnShockwave(this.px, this.py + 0.6, 0xfde047, 5.8);
+      this.burstParticles(this.px, this.py + 0.6, 36, 0xfde047, 4, 15, -5);
+      this.spawnPopup(
+        this.px,
+        this.py + 1.8,
+        `NEW RECORD FLOOR ${newFloor}!`,
+        '#FDE047',
+        '+200 SCORE · +20% FURY',
+        1.26
+      );
+    }
+
     const zoneDef = getZoneForFloor(newFloor);
 
     // Floor 88 Campaign Final Boss Arena Trigger!
@@ -4552,28 +4643,40 @@ export class AmberAscent3DEngine {
       maxCombo: this.maxComboReached,
     });
 
-    const { updated, completedContracts, totalBanked, isNewBestScore } = commitRunToProfile(
-      this.profile,
-      {
-        mode: this.mode,
-        score: this.score,
-        embers: this.embers,
-        floor: this.floor,
-        enemiesCrushed: this.enemiesCrushed,
-        wardensSlain: this.wardensSlain,
-        slamsLanded: this.slamsLanded,
-        tethersUsed: this.tethersUsed,
-        maxCombo: this.maxComboReached,
-        novasUsed: this.novasUsed,
-        trialMultiplier: this.getTrialMultiplier(),
-        peakStyleRank: this.runGrade.peakStyleRank,
-        won: true,
-      }
-    );
+    const {
+      updated,
+      completedContracts,
+      completedDailyQuests,
+      totalBanked,
+      isNewBestScore,
+      isNewRecordFloor,
+      xpEarned,
+      rankedUpTo,
+    } = commitRunToProfile(this.profile, {
+      mode: this.mode,
+      score: this.score,
+      embers: this.embers,
+      floor: this.floor,
+      enemiesCrushed: this.enemiesCrushed,
+      wardensSlain: this.wardensSlain,
+      slamsLanded: this.slamsLanded,
+      tethersUsed: this.tethersUsed,
+      parriesLanded: this.parriesLanded,
+      directivesCompleted: this.directivesCompleted,
+      maxCombo: this.maxComboReached,
+      novasUsed: this.novasUsed,
+      trialMultiplier: this.getTrialMultiplier(),
+      peakStyleRank: this.runGrade.peakStyleRank,
+      won: true,
+    });
     this.profile = updated;
     this.runBankedEmbers = totalBanked;
     this.newlyCompletedContracts = completedContracts;
+    this.newlyCompletedDailyQuests = completedDailyQuests;
+    this.runXpEarned = xpEarned;
+    this.runRankedUpTo = rankedUpTo;
     this.isNewBestScore = isNewBestScore;
+    this.isNewRecordFloor = this.isNewRecordFloor || isNewRecordFloor;
     this.onProfileChange(updated);
     this.emitHud(true);
   }
@@ -4596,28 +4699,40 @@ export class AmberAscent3DEngine {
       maxCombo: this.maxComboReached,
     });
 
-    const { updated, completedContracts, totalBanked, isNewBestScore } = commitRunToProfile(
-      this.profile,
-      {
-        mode: this.mode,
-        score: this.score,
-        embers: this.embers,
-        floor: this.floor,
-        enemiesCrushed: this.enemiesCrushed,
-        wardensSlain: this.wardensSlain,
-        slamsLanded: this.slamsLanded,
-        tethersUsed: this.tethersUsed,
-        maxCombo: this.maxComboReached,
-        novasUsed: this.novasUsed,
-        trialMultiplier: this.getTrialMultiplier(),
-        peakStyleRank: this.runGrade.peakStyleRank,
-        won: false,
-      }
-    );
+    const {
+      updated,
+      completedContracts,
+      completedDailyQuests,
+      totalBanked,
+      isNewBestScore,
+      isNewRecordFloor,
+      xpEarned,
+      rankedUpTo,
+    } = commitRunToProfile(this.profile, {
+      mode: this.mode,
+      score: this.score,
+      embers: this.embers,
+      floor: this.floor,
+      enemiesCrushed: this.enemiesCrushed,
+      wardensSlain: this.wardensSlain,
+      slamsLanded: this.slamsLanded,
+      tethersUsed: this.tethersUsed,
+      parriesLanded: this.parriesLanded,
+      directivesCompleted: this.directivesCompleted,
+      maxCombo: this.maxComboReached,
+      novasUsed: this.novasUsed,
+      trialMultiplier: this.getTrialMultiplier(),
+      peakStyleRank: this.runGrade.peakStyleRank,
+      won: false,
+    });
     this.profile = updated;
     this.runBankedEmbers = totalBanked;
     this.newlyCompletedContracts = completedContracts;
+    this.newlyCompletedDailyQuests = completedDailyQuests;
+    this.runXpEarned = xpEarned;
+    this.runRankedUpTo = rankedUpTo;
     this.isNewBestScore = isNewBestScore;
+    this.isNewRecordFloor = this.isNewRecordFloor || isNewRecordFloor;
     this.onProfileChange(updated);
     this.emitHud(true);
   }
@@ -4902,6 +5017,11 @@ export class AmberAscent3DEngine {
           crys.position.y = 1.35 + Math.sin(this.time * 3.2) * 0.12;
         }
       }
+    }
+
+    if (this.recordBeaconGroup.visible) {
+      this.recordBeaconGroup.rotation.y += dt * 0.9;
+      this.recordBeaconMat.opacity = 0.48 + Math.sin(this.time * 4.5) * 0.16;
     }
   }
 
@@ -5316,6 +5436,10 @@ export class AmberAscent3DEngine {
       maxComboReached: this.maxComboReached,
       runBankedEmbers: this.runBankedEmbers,
       newlyCompletedContracts: this.newlyCompletedContracts,
+      newlyCompletedDailyQuests: this.newlyCompletedDailyQuests,
+      runXpEarned: this.runXpEarned,
+      runRankedUpTo: this.runRankedUpTo,
+      isNewRecordFloor: this.isNewRecordFloor,
       causeOfDefeat: this.causeOfDefeat,
       banner: this.banner,
       runGrade: this.runGrade,

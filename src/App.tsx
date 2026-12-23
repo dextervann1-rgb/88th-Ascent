@@ -9,6 +9,7 @@ import { GameOverlays } from './components/GameOverlays';
 import { SoundEngine } from './game/audio';
 import { AmberAscent3DEngine } from './game/engine3d';
 import {
+  claimDailyTribute,
   getTodayDateKey,
   importProfileJson,
   loadControlSettings,
@@ -118,6 +119,10 @@ function createInitialHud(profile: ProfileState): HudSnapshot {
     maxComboReached: 0,
     runBankedEmbers: 0,
     newlyCompletedContracts: [],
+    newlyCompletedDailyQuests: [],
+    runXpEarned: 0,
+    runRankedUpTo: null,
+    isNewRecordFloor: false,
     causeOfDefeat: '',
     banner: null,
     runGrade: null,
@@ -356,6 +361,15 @@ export default function App() {
     soundRef.current?.playUiClick();
   }, [profile]);
 
+  const handleClaimDailyTribute = useCallback(() => {
+    const updated = claimDailyTribute(profile);
+    if (!updated) return;
+    setProfile(updated);
+    engineRef.current?.setProfile(updated);
+    soundRef.current?.unlock();
+    soundRef.current?.playUpgradeBuy();
+  }, [profile]);
+
   const handleImportProfile = useCallback((rawJson: string): boolean => {
     const restored = importProfileJson(rawJson);
     if (!restored) return false;
@@ -449,6 +463,7 @@ export default function App() {
         onSelectOrUnlockRealm={handleSelectOrUnlockRealm}
         onPurchaseUpgrade={handlePurchaseUpgrade}
         onRefundUpgrades={handleRefundUpgrades}
+        onClaimDailyTribute={handleClaimDailyTribute}
         onImportProfile={handleImportProfile}
         onResetProfile={handleResetProfile}
         onCycleCamera={handleCycleCamera}

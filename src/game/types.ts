@@ -895,6 +895,30 @@ export interface ActiveDirective {
   streak: number;
 }
 
+export type DailyQuestMetric =
+  | 'embers'
+  | 'enemies'
+  | 'directives'
+  | 'floor'
+  | 'combo'
+  | 'slams_parries';
+
+export interface DailyQuestDef {
+  id: string;
+  title: string;
+  description: string;
+  metric: DailyQuestMetric;
+  target: number;
+  rewardEmbers: number;
+  accentHex: string;
+}
+
+export interface DailyQuestState {
+  dateKey: string;
+  progress: Record<string, number>;
+  completedIds: string[];
+}
+
 export interface ProfileState {
   treasuryEmbers: number;
   bestScore: number;
@@ -911,6 +935,10 @@ export interface ProfileState {
   dailyBestDate: string;
   dailyBestScore: number;
   bestStyleRank: StyleRank;
+  accountXp: number;
+  dailyStreak: number;
+  lastDailyClaimDate: string;
+  dailyQuests: DailyQuestState;
 }
 
 export interface DistrictBanner {
@@ -1017,11 +1045,15 @@ export interface HudSnapshot {
   novasUsed: number;
   maxComboReached: number;
   runBankedEmbers: number;
+  runXpEarned: number;
+  runRankedUpTo: number | null;
   newlyCompletedContracts: ContractDef[];
+  newlyCompletedDailyQuests: DailyQuestDef[];
   causeOfDefeat: string;
   banner: DistrictBanner | null;
   runGrade: RunGradeSummary | null;
   isNewBestScore: boolean;
+  isNewRecordFloor: boolean;
 }
 
 export const PROFILE_STORAGE_KEY = 'amber_ascent_profile_3d_v2';

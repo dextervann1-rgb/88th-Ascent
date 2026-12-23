@@ -3,6 +3,8 @@ import {
   CONTROLS_STORAGE_KEY,
   ContractDef,
   ControlSettings,
+  DailyQuestDef,
+  DailyQuestState,
   DEFAULT_CONTROL_SETTINGS,
   GameMode,
   HERO_CLASSES,
@@ -88,6 +90,224 @@ export function getTodayDateKey(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getYesterdayDateKey(): string {
+  const now = new Date();
+  now.setDate(now.getDate() - 1);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export const DAILY_STREAK_REWARDS = [25, 35, 45, 60, 75, 90, 125] as const;
+
+const DAILY_QUEST_POOL: DailyQuestDef[] = [
+  {
+    id: 'dq_embers_35',
+    title: 'Ember Collector',
+    description: 'Collect 35 Embers across your runs today.',
+    metric: 'embers',
+    target: 35,
+    rewardEmbers: 25,
+    accentHex: '#FDE047',
+  },
+  {
+    id: 'dq_enemies_6',
+    title: 'Spire Sweeper',
+    description: 'Crush 6 Spire foes across your runs today.',
+    metric: 'enemies',
+    target: 6,
+    rewardEmbers: 30,
+    accentHex: '#FB7185',
+  },
+  {
+    id: 'dq_directives_2',
+    title: 'Directive Hunter',
+    description: 'Complete 2 Live Spire Directives today.',
+    metric: 'directives',
+    target: 2,
+    rewardEmbers: 35,
+    accentHex: '#34D399',
+  },
+  {
+    id: 'dq_floor_12',
+    title: 'Zone Climber',
+    description: 'Reach Floor 12 or higher in a run today.',
+    metric: 'floor',
+    target: 12,
+    rewardEmbers: 30,
+    accentHex: '#38BDF8',
+  },
+  {
+    id: 'dq_combo_6',
+    title: 'Fever Pulse',
+    description: 'Hit a 6x Ember Combo streak in a run today.',
+    metric: 'combo',
+    target: 6,
+    rewardEmbers: 25,
+    accentHex: '#FF6B1A',
+  },
+  {
+    id: 'dq_slams_3',
+    title: 'Kinetic Breaker',
+    description: 'Land 3 Meteor Slams or Solar Parries today.',
+    metric: 'slams_parries',
+    target: 3,
+    rewardEmbers: 30,
+    accentHex: '#F97316',
+  },
+  {
+    id: 'dq_embers_60',
+    title: 'Golden Hoard',
+    description: 'Collect 60 Embers across your runs today.',
+    metric: 'embers',
+    target: 60,
+    rewardEmbers: 40,
+    accentHex: '#FBBF24',
+  },
+  {
+    id: 'dq_enemies_10',
+    title: 'Vanguard Purge',
+    description: 'Crush 10 Spire foes across your runs today.',
+    metric: 'enemies',
+    target: 10,
+    rewardEmbers: 40,
+    accentHex: '#F43F5E',
+  },
+  {
+    id: 'dq_directives_4',
+    title: 'Master of Flow',
+    description: 'Complete 4 Live Spire Directives today.',
+    metric: 'directives',
+    target: 4,
+    rewardEmbers: 45,
+    accentHex: '#22D3EE',
+  },
+];
+
+export function getDailyQuestsForDate(dateKey: string): DailyQuestDef[] {
+  let hash = 2166136261;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash ^= dateKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const picked: DailyQuestDef[] = [];
+  const usedMetrics = new Set<string>();
+  let cursor = Math.abs(hash) % DAILY_QUEST_POOL.length;
+  for (let step = 0; step < DAILY_QUEST_POOL.length && picked.length < 3; step++) {
+    const q = DAILY_QUEST_POOL[(cursor + step * 2) % DAILY_QUEST_POOL.length];
+    if (!usedMetrics.has(q.metric)) {
+      usedMetrics.add(q.metric);
+      picked.push(q);
+    }
+  }
+  return picked;
+}
+
+export function getSyncedDailyQuestsState(
+  existing: DailyQuestState | undefined,
+  todayKey = getTodayDateKey()
+): DailyQuestState {
+  if (existing && existing.dateKey === todayKey) {
+    return {
+      dateKey: todayKey,
+      progress: { ...(existing.progress ?? {}) },
+      completedIds: Array.isArray(existing.completedIds) ? [...existing.completedIds] : [],
+    };
+  }
+  return { dateKey: todayKey, progress: {}, completedIds: [] };
+}
+
+export interface SovereignRankInfo {
+  rank: number;
+  title: string;
+  xpInLevel: number;
+  xpForNext: number;
+  progressPct: number;
+}
+
+export function getSovereignRankInfo(totalXp: number): SovereignRankInfo {
+  const safeXp = Math.max(0, Math.floor(totalXp || 0));
+  let rank = 1;
+  let rem = safeXp;
+  while (rank < 88) {
+    const need = 120 + (rank - 1) * 55;
+    if (rem < need) {
+      return {
+        rank,
+        title: getSovereignRankTitle(rank),
+        xpInLevel: rem,
+        xpForNext: need,
+        progressPct: Math.min(100, Math.round((rem / need) * 100)),
+      };
+    }
+    rem -= need;
+    rank += 1;
+  }
+  return {
+    rank: 88,
+    title: 'Legend of 88',
+    xpInLevel: 1,
+    xpForNext: 1,
+    progressPct: 100,
+  };
+}
+
+function getSovereignRankTitle(rank: number): string {
+  if (rank >= 88) return 'Legend of 88';
+  if (rank >= 75) return 'High Regent';
+  if (rank >= 55) return 'Apex Sovereign';
+  if (rank >= 35) return 'Ascendant Vanguard';
+  if (rank >= 22) return 'Warden Breaker';
+  if (rank >= 12) return 'Solar Knight';
+  if (rank >= 5) return 'Spire Runner';
+  return 'Ember Initiate';
+}
+
+export interface DailyTributeStatus {
+  canClaim: boolean;
+  nextStreakDay: number;
+  rewardEmbers: number;
+  currentStreak: number;
+}
+
+export function getDailyTributeStatus(profile: ProfileState): DailyTributeStatus {
+  const today = getTodayDateKey();
+  const yesterday = getYesterdayDateKey();
+  if (profile.lastDailyClaimDate === today) {
+    const streak = Math.max(1, profile.dailyStreak || 1);
+    const rewardIdx = Math.min(DAILY_STREAK_REWARDS.length - 1, streak - 1);
+    return {
+      canClaim: false,
+      nextStreakDay: streak,
+      rewardEmbers: DAILY_STREAK_REWARDS[rewardIdx],
+      currentStreak: streak,
+    };
+  }
+  const nextStreakDay =
+    profile.lastDailyClaimDate === yesterday ? Math.max(1, (profile.dailyStreak || 0) + 1) : 1;
+  const rewardIdx = Math.min(DAILY_STREAK_REWARDS.length - 1, nextStreakDay - 1);
+  return {
+    canClaim: true,
+    nextStreakDay,
+    rewardEmbers: DAILY_STREAK_REWARDS[rewardIdx],
+    currentStreak: profile.lastDailyClaimDate === yesterday ? profile.dailyStreak || 0 : 0,
+  };
+}
+
+export function claimDailyTribute(profile: ProfileState): ProfileState | null {
+  const status = getDailyTributeStatus(profile);
+  if (!status.canClaim) return null;
+  const updated: ProfileState = {
+    ...profile,
+    treasuryEmbers: profile.treasuryEmbers + status.rewardEmbers,
+    dailyStreak: status.nextStreakDay,
+    lastDailyClaimDate: getTodayDateKey(),
+  };
+  saveProfile(updated);
+  return updated;
+}
+
 export function getDefaultProfile(): ProfileState {
   return {
     treasuryEmbers: 40, // Friendly starter treasury so players can explore Armory early
@@ -116,6 +336,14 @@ export function getDefaultProfile(): ProfileState {
     dailyBestDate: '',
     dailyBestScore: 0,
     bestStyleRank: 'D',
+    accountXp: 0,
+    dailyStreak: 0,
+    lastDailyClaimDate: '',
+    dailyQuests: {
+      dateKey: getTodayDateKey(),
+      progress: {},
+      completedIds: [],
+    },
   };
 }
 
@@ -136,6 +364,17 @@ export function loadProfile(): ProfileState {
       ...parsed,
       selectedClass: validClass,
       bestStyleRank: validRank,
+      accountXp:
+        typeof parsed.accountXp === 'number' && Number.isFinite(parsed.accountXp)
+          ? Math.max(0, Math.floor(parsed.accountXp))
+          : 0,
+      dailyStreak:
+        typeof parsed.dailyStreak === 'number' && Number.isFinite(parsed.dailyStreak)
+          ? Math.max(0, Math.floor(parsed.dailyStreak))
+          : 0,
+      lastDailyClaimDate:
+        typeof parsed.lastDailyClaimDate === 'string' ? parsed.lastDailyClaimDate : '',
+      dailyQuests: getSyncedDailyQuestsState(parsed.dailyQuests),
       unlockedRealms: Array.isArray(parsed.unlockedRealms)
         ? Array.from(new Set([...defaults.unlockedRealms, ...parsed.unlockedRealms]))
         : defaults.unlockedRealms,
@@ -265,6 +504,17 @@ export function importProfileJson(rawJson: string): ProfileState | null {
           ? Math.max(0, Math.floor(candidate.dailyBestScore))
           : 0,
       bestStyleRank: validRank,
+      accountXp:
+        typeof candidate.accountXp === 'number' && Number.isFinite(candidate.accountXp)
+          ? Math.max(0, Math.floor(candidate.accountXp))
+          : 0,
+      dailyStreak:
+        typeof candidate.dailyStreak === 'number' && Number.isFinite(candidate.dailyStreak)
+          ? Math.max(0, Math.floor(candidate.dailyStreak))
+          : 0,
+      lastDailyClaimDate:
+        typeof candidate.lastDailyClaimDate === 'string' ? candidate.lastDailyClaimDate : '',
+      dailyQuests: getSyncedDailyQuestsState(candidate.dailyQuests),
     };
 
     saveProfile(restored);
@@ -385,7 +635,9 @@ export interface RunSummaryInput {
   enemiesCrushed: number;
   wardensSlain: number;
   slamsLanded: number;
+  parriesLanded?: number;
   tethersUsed?: number;
+  directivesCompleted?: number;
   maxCombo: number;
   novasUsed: number;
   trialMultiplier: number;
@@ -399,8 +651,12 @@ export function commitRunToProfile(
 ): {
   updated: ProfileState;
   completedContracts: ContractDef[];
+  completedDailyQuests: DailyQuestDef[];
   totalBanked: number;
+  xpEarned: number;
+  rankedUpTo: number | null;
   isNewBestScore: boolean;
+  isNewRecordFloor: boolean;
 } {
   const newlyCompleted: ContractDef[] = [];
   let bonusEmbers = 0;
@@ -424,6 +680,52 @@ export function commitRunToProfile(
     }
   }
 
+  // Update & auto-award rotating Daily Quests
+  const todayKey = getTodayDateKey();
+  const dailyState = getSyncedDailyQuestsState(profile.dailyQuests, todayKey);
+  const todaysQuests = getDailyQuestsForDate(todayKey);
+  const completedDailyQuests: DailyQuestDef[] = [];
+
+  for (const q of todaysQuests) {
+    if (dailyState.completedIds.includes(q.id)) continue;
+    const prev = dailyState.progress[q.id] ?? 0;
+    let next = prev;
+    if (q.metric === 'embers') next = prev + summary.embers;
+    if (q.metric === 'enemies') next = prev + summary.enemiesCrushed;
+    if (q.metric === 'directives') next = prev + (summary.directivesCompleted ?? 0);
+    if (q.metric === 'slams_parries') next = prev + summary.slamsLanded + (summary.parriesLanded ?? 0);
+    if (q.metric === 'floor') next = Math.max(prev, summary.floor);
+    if (q.metric === 'combo') next = Math.max(prev, summary.maxCombo);
+
+    dailyState.progress[q.id] = Math.min(q.target, next);
+    if (next >= q.target) {
+      dailyState.completedIds.push(q.id);
+      completedDailyQuests.push(q);
+      bonusEmbers += q.rewardEmbers;
+    }
+  }
+
+  // Sovereign Rank XP & Level-Up Ember Rewards (+20 Embers per Rank Up)
+  const prevRankInfo = getSovereignRankInfo(profile.accountXp ?? 0);
+  const styleBonusXp = STYLE_RANK_ORDER.indexOf(summary.peakStyleRank) * 25;
+  const xpEarned = Math.max(
+    25,
+    Math.round(
+      summary.floor * 16 +
+        summary.embers * 2 +
+        summary.enemiesCrushed * 12 +
+        (summary.directivesCompleted ?? 0) * 45 +
+        summary.wardensSlain * 90 +
+        styleBonusXp +
+        (summary.won ? 240 : 0)
+    )
+  );
+  const nextAccountXp = (profile.accountXp ?? 0) + xpEarned;
+  const nextRankInfo = getSovereignRankInfo(nextAccountXp);
+  const ranksGained = Math.max(0, nextRankInfo.rank - prevRankInfo.rank);
+  const rankedUpTo = ranksGained > 0 ? nextRankInfo.rank : null;
+  bonusEmbers += ranksGained * 20;
+
   const dailyMult = summary.mode === 'daily' ? 1.25 : 1.0;
   const fortuneEmberMult = 1 + (profile.upgrades.fortune ?? 0) * 0.1;
   const masteryEmberMult = getTotalForgeLevel(profile.upgrades) >= 20 ? 1.15 : 1.0;
@@ -432,13 +734,13 @@ export function commitRunToProfile(
   );
   const totalBanked = scaledRunEmbers + bonusEmbers + (summary.won ? 20 : 0);
 
-  const todayKey = getTodayDateKey();
   const prevDailyBest = profile.dailyBestDate === todayKey ? profile.dailyBestScore : 0;
   const isDailyRun = summary.mode === 'daily';
   const nextDailyBest = isDailyRun ? Math.max(prevDailyBest, summary.score) : prevDailyBest;
   const isNewBestScore = isDailyRun
     ? summary.score > prevDailyBest && summary.score > 0
     : summary.score > profile.bestScore && summary.score > 0;
+  const isNewRecordFloor = summary.floor > profile.highestFloor && profile.totalRuns > 0;
 
   const prevRankIdx = STYLE_RANK_ORDER.indexOf(profile.bestStyleRank ?? 'D');
   const nextRankIdx = STYLE_RANK_ORDER.indexOf(summary.peakStyleRank);
@@ -460,8 +762,19 @@ export function commitRunToProfile(
     dailyBestDate: isDailyRun ? todayKey : profile.dailyBestDate,
     dailyBestScore: nextDailyBest,
     bestStyleRank,
+    accountXp: nextAccountXp,
+    dailyQuests: dailyState,
   };
 
   saveProfile(updated);
-  return { updated, completedContracts: newlyCompleted, totalBanked, isNewBestScore };
+  return {
+    updated,
+    completedContracts: newlyCompleted,
+    completedDailyQuests,
+    totalBanked,
+    xpEarned,
+    rankedUpTo,
+    isNewBestScore,
+    isNewRecordFloor,
+  };
 }

@@ -8,6 +8,7 @@ import {
   Crown,
   Download,
   Flame,
+  Gift,
   Globe,
   Hammer,
   Infinity as InfinityIcon,
@@ -26,6 +27,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   APP_ICON_URL,
@@ -52,7 +54,11 @@ import {
 } from '../game/types';
 import {
   exportProfileJson,
+  getDailyQuestsForDate,
+  getDailyTributeStatus,
   getMaxPossibleForgeLevel,
+  getSovereignRankInfo,
+  getSyncedDailyQuestsState,
   getTodayDateKey,
   getTotalForgeLevel,
   getTotalSpentForgeEmbers,
@@ -75,6 +81,7 @@ interface GameOverlaysProps {
   onSelectOrUnlockRealm: (realmId: RealmId) => void;
   onPurchaseUpgrade: (id: UpgradeId) => void;
   onRefundUpgrades: () => void;
+  onClaimDailyTribute: () => void;
   onImportProfile: (rawJson: string) => boolean;
   onResetProfile: () => void;
   onCycleCamera: () => void;
@@ -222,6 +229,160 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function RunProgressionSection({
+  hud,
+  profile,
+  onPurchaseUpgrade,
+  accentGold,
+}: {
+  hud: HudSnapshot;
+  profile: ProfileState;
+  onPurchaseUpgrade: (id: UpgradeId) => void;
+  accentGold?: boolean;
+}) {
+  const rankInfo = getSovereignRankInfo(profile.accountXp ?? 0);
+  const nonMaxedUpgrades = META_UPGRADES.map((u) => {
+    const level = profile.upgrades[u.id] ?? 0;
+    return { def: u, level, cost: getUpgradeCost(u.id, level) };
+  })
+    .filter((entry) => entry.level < entry.def.maxLevel)
+    .sort((a, b) => a.cost - b.cost);
+
+  const quickForge = nonMaxedUpgrades.find((u) => profile.treasuryEmbers >= u.cost) ?? null;
+  const nextGoal = quickForge ? null : (nonMaxedUpgrades[0] ?? null);
+
+  return (
+    <div className="mt-3.5 flex flex-col gap-2.5">
+      {/* Banked Treasury + Record Floor + Newly Completed Quests/Bounties */}
+      <div
+        className={`rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+          accentGold
+            ? 'border-[#FDE047]/25 bg-[#1b1209]'
+            : 'border-white/12 bg-[#160f0c]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[#FAF5EE]/80 truncate">Banked to Treasury</span>
+            {hud.isNewRecordFloor && (
+              <span className="font-mono-num text-[10px] font-bold text-[#FDE047] shrink-0">
+                NEW FLOOR RECORD
+              </span>
+            )}
+          </div>
+          <span className="font-mono-num font-bold text-[#FDE047] shrink-0">
+            +{hud.runBankedEmbers} Embers
+          </span>
+        </div>
+
+        {/* Sovereign Rank XP Bar */}
+        <div className="mt-2 border-t border-white/10 pt-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-[#FAF5EE]/90">
+              Rank <span className="font-mono-num text-[#FDE047]">{rankInfo.rank}</span> ·{' '}
+              <span className="text-[#FAF5EE]/65">{rankInfo.title}</span>
+            </span>
+            <span className="font-mono-num font-semibold text-[#38BDF8]">
+              +{hud.runXpEarned} XP
+              {hud.runRankedUpTo !== null && (
+                <span className="ml-1.5 text-[#FDE047]">
+                  RANK UP LV {hud.runRankedUpTo} (+20)
+                </span>
+              )}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${rankInfo.progressPct}%`,
+                background:
+                  hud.runRankedUpTo !== null
+                    ? 'linear-gradient(90deg, #FDE047, #FF6B1A)'
+                    : 'linear-gradient(90deg, #38BDF8, #FDE047)',
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Newly Completed Daily Quests & Lifetime Bounties */}
+        {(hud.newlyCompletedDailyQuests.length > 0 || hud.newlyCompletedContracts.length > 0) && (
+          <div className="mt-2 border-t border-white/10 pt-2 flex flex-col gap-1">
+            {hud.newlyCompletedDailyQuests.map((q) => (
+              <div
+                key={`dq-${q.id}`}
+                className="flex items-center justify-between text-xs text-[#38BDF8]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 shrink-0" />
+                  Daily Quest: {q.title}
+                </span>
+                <span className="font-mono-num font-semibold">+{q.rewardEmbers}</span>
+              </div>
+            ))}
+            {hud.newlyCompletedContracts.map((c) => (
+              <div
+                key={`ct-${c.id}`}
+                className="flex items-center justify-between text-xs text-[#34D399]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Award className="h-3.5 w-3.5 shrink-0" />
+                  Bounty: {c.title}
+                </span>
+                <span className="font-mono-num font-semibold">+{c.rewardEmbers}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Instant 1-Click Quick-Forge Upgrade Loop (or Next Upgrade Momentum Bar) */}
+      {quickForge ? (
+        <div className="flex items-center justify-between gap-2.5 rounded-xl border border-[#FBBF24]/35 bg-[#1d130a] px-3.5 py-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FDE047]">
+              <Hammer className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                Quick-Forge Ready · {quickForge.def.name} Lv {quickForge.level + 1}
+              </span>
+            </div>
+            <div className="text-[11px] text-[#FAF5EE]/65 truncate">
+              {quickForge.def.effectPerLevel} · Treasury {profile.treasuryEmbers} Embers
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onPurchaseUpgrade(quickForge.def.id)}
+            className="shrink-0 h-8 rounded-lg bg-[#FF6B1A] px-3 font-mono-num text-xs font-bold text-white hover:brightness-110 active:scale-[0.98] cursor-pointer"
+          >
+            Forge -{quickForge.cost}
+          </button>
+        </div>
+      ) : nextGoal ? (
+        <div className="rounded-xl border border-white/10 bg-[#140d0a] px-3.5 py-2">
+          <div className="flex items-center justify-between text-[11px] text-[#FAF5EE]/70">
+            <span>
+              Next Forge: <strong className="text-[#FAF5EE]">{nextGoal.def.name}</strong> Lv{' '}
+              {nextGoal.level + 1}
+            </span>
+            <span className="font-mono-num text-[#FDE047]">
+              {Math.max(0, nextGoal.cost - profile.treasuryEmbers)} Embers away
+            </span>
+          </div>
+          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-[#FF6B1A]"
+              style={{
+                width: `${Math.min(100, Math.round((profile.treasuryEmbers / Math.max(1, nextGoal.cost)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AppIconImage({ sizeClass }: { sizeClass: string }) {
   const [failed, setFailed] = useState(false);
 
@@ -261,6 +422,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
   onSelectOrUnlockRealm,
   onPurchaseUpgrade,
   onRefundUpgrades,
+  onClaimDailyTribute,
   onImportProfile,
   onResetProfile,
   onCycleCamera,
@@ -290,6 +452,11 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
   const currentMasteryTier = [...FORGE_MASTERY_TIERS]
     .reverse()
     .find((t) => totalForgeLevel >= t.levelRequired);
+  const rankInfo = getSovereignRankInfo(profile.accountXp ?? 0);
+  const dailyTribute = getDailyTributeStatus(profile);
+  const dailyQuestState = getSyncedDailyQuestsState(profile.dailyQuests);
+  const todaysDailyQuests = getDailyQuestsForDate(dailyQuestState.dateKey);
+  const dailyQuestsDoneCount = dailyQuestState.completedIds.length;
 
   const handleExportSave = () => {
     const json = exportProfileJson(profile);
@@ -602,13 +769,27 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
           }}
         />
 
-        {/* Top Bar: Quiet Realm, Treasury & Sound Controls */}
+        {/* Top Bar: Quiet Realm, Sovereign Rank, Streak, Treasury & Sound Controls */}
         <div className="flex shrink-0 items-center justify-between px-4 pt-2.5 pb-1 sm:px-7 sm:pt-3.5">
-          <div className="text-xs sm:text-sm text-[#FAF5EE]/75 font-medium">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm text-[#FAF5EE]/75 font-medium">
             <span>{activeRealm.name}</span>
-            <span className="mx-2 text-white/25">·</span>
+            <span className="text-white/25">·</span>
+            <span className="font-mono-num text-[#38BDF8]">
+              Rank {rankInfo.rank}
+            </span>
+            <span className="hidden sm:inline text-[#FAF5EE]/60">{rankInfo.title}</span>
+            {dailyTribute.currentStreak > 0 && (
+              <>
+                <span className="text-white/25">·</span>
+                <span className="inline-flex items-center gap-1 font-mono-num text-[#FF7B29]">
+                  <Flame className="h-3.5 w-3.5" />
+                  Day {dailyTribute.currentStreak}
+                </span>
+              </>
+            )}
+            <span className="text-white/25">·</span>
             <span className="font-mono-num text-[#FDE047]">
-              {profile.treasuryEmbers} Treasury Embers
+              {profile.treasuryEmbers} Embers
             </span>
           </div>
 
@@ -676,6 +857,25 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                 <span>Crowns {profile.victories}</span>
               </div>
             </div>
+
+            {/* Daily Ascent Streak Tribute (compact 1-row claim bar when ready) */}
+            {dailyTribute.canClaim && (
+              <button
+                type="button"
+                onClick={onClaimDailyTribute}
+                className="flex h-9 w-full shrink-0 items-center justify-between gap-2 rounded-xl border border-[#FDE047]/45 bg-[#24160a]/95 px-3 text-xs font-semibold text-[#FEF08A] transition-colors hover:border-[#FDE047] hover:bg-[#2f1d0d] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Gift className="h-3.5 w-3.5 text-[#FDE047] shrink-0" />
+                  <span className="truncate">
+                    Claim Day {dailyTribute.nextStreakDay} Ascent Tribute
+                  </span>
+                </span>
+                <span className="font-mono-num font-bold text-[#FDE047] shrink-0">
+                  +{dailyTribute.rewardEmbers} Embers
+                </span>
+              </button>
+            )}
 
             {/* Primary CTA placed prominently so starting a climb is effortless */}
             <button
@@ -1313,6 +1513,76 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
                       </div>
                     </div>
 
+                    {/* Today's 3 Rotating Daily Quests */}
+                    <div className="rounded-xl border border-[#38BDF8]/25 bg-[#0e151d] p-3.5">
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <div className="flex items-center gap-2">
+                          <Zap className="h-4 w-4 text-[#38BDF8]" />
+                          <span className="font-display text-sm font-bold text-[#FAF5EE]">
+                            Today’s Daily Quests
+                          </span>
+                          <span className="font-mono-num text-xs text-[#38BDF8]">
+                            {dailyQuestsDoneCount}/{todaysDailyQuests.length}
+                          </span>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-[#FAF5EE]/55">
+                          Resets Daily · {dailyQuestState.dateKey}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {todaysDailyQuests.map((quest) => {
+                          const prog = dailyQuestState.progress[quest.id] ?? 0;
+                          const done = dailyQuestState.completedIds.includes(quest.id);
+                          const pct = Math.min(100, Math.round((prog / Math.max(1, quest.target)) * 100));
+                          return (
+                            <div
+                              key={quest.id}
+                              className="rounded-xl border bg-[#121a24] p-3 flex flex-col justify-between gap-2"
+                              style={{
+                                borderColor: done
+                                  ? 'rgba(52,211,153,0.45)'
+                                  : 'rgba(56,189,248,0.2)',
+                              }}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-display text-xs font-bold text-[#FAF5EE]">
+                                    {quest.title}
+                                  </span>
+                                  <span
+                                    className="font-mono-num text-[11px] font-bold shrink-0"
+                                    style={{ color: done ? '#34D399' : '#FDE047' }}
+                                  >
+                                    {done ? 'Claimed' : `+${quest.rewardEmbers}`}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-[11px] text-[#FAF5EE]/65 leading-snug">
+                                  {quest.description}
+                                </p>
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between font-mono-num text-[10px] text-[#FAF5EE]/60">
+                                  <span>{done ? 'Complete' : 'Progress'}</span>
+                                  <span>
+                                    {Math.min(prog, quest.target)}/{quest.target}
+                                  </span>
+                                </div>
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${pct}%`,
+                                      backgroundColor: done ? '#34D399' : '#38BDF8',
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {CONTRACTS.map((contract) => {
                         const done = profile.completedContracts.includes(contract.id);
@@ -1590,7 +1860,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
     return (
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4 select-none">
         <div
-          className="animate-modal-enter w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-6 sm:p-7 shadow-2xl"
+          className="animate-modal-enter max-h-[92vh] overflow-y-auto w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-5 sm:p-6 shadow-2xl"
           style={{ borderTopColor: '#FDE047', borderTopWidth: '3px' }}
         >
           <div className="text-center">
@@ -1605,28 +1875,28 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             </p>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Score</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FDE047]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FDE047]">
                 {hud.score.toLocaleString()}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Embers</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FF6B1A]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FF6B1A]">
                 {hud.embers}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Crushed</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FAF5EE]">
                 {hud.enemiesCrushed}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Wardens</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FB7185]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FB7185]">
                 {hud.wardensSlain}
               </div>
             </div>
@@ -1640,27 +1910,12 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             />
           )}
 
-          <div className="mt-4 rounded-xl border border-[#FDE047]/25 bg-[#1b1209] px-4 py-3 text-xs sm:text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[#FAF5EE]/80">Banked to Royal Treasury</span>
-              <span className="font-mono-num font-bold text-[#FDE047]">
-                +{hud.runBankedEmbers} Embers
-              </span>
-            </div>
-            {hud.newlyCompletedContracts.length > 0 && (
-              <div className="mt-2 border-t border-white/10 pt-2 flex flex-col gap-1">
-                {hud.newlyCompletedContracts.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between text-xs text-[#34D399]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Award className="h-3.5 w-3.5" />
-                      Bounty: {c.title}
-                    </span>
-                    <span className="font-mono-num">+{c.rewardEmbers}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <RunProgressionSection
+            hud={hud}
+            profile={profile}
+            onPurchaseUpgrade={onPurchaseUpgrade}
+            accentGold
+          />
 
           <div className="mt-5 flex flex-col gap-2.5">
             <button
@@ -1706,7 +1961,7 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
     return (
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4 select-none">
         <div
-          className="animate-modal-enter w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-6 sm:p-7 shadow-2xl"
+          className="animate-modal-enter max-h-[92vh] overflow-y-auto w-full max-w-lg rounded-2xl border border-white/15 bg-[#0e0907] p-5 sm:p-6 shadow-2xl"
           style={{ borderTopColor: '#FB7185', borderTopWidth: '3px' }}
         >
           <div className="text-center">
@@ -1718,28 +1973,28 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             </p>
           </div>
 
-          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Floor</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FAF5EE]">
                 {hud.floor}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Score</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FDE047]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FDE047]">
                 {hud.score.toLocaleString()}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Best</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FAF5EE]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FAF5EE]">
                 {profile.bestScore.toLocaleString()}
               </div>
             </div>
-            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-3 text-center">
+            <div className="rounded-xl border border-white/10 bg-[#160f0c] p-2.5 text-center">
               <div className="text-[11px] text-[#FAF5EE]/55">Embers</div>
-              <div className="mt-1 font-mono-num text-base font-bold text-[#FF6B1A]">
+              <div className="mt-0.5 font-mono-num text-base font-bold text-[#FF6B1A]">
                 {hud.embers}
               </div>
             </div>
@@ -1753,27 +2008,11 @@ export const GameOverlays: React.FC<GameOverlaysProps> = ({
             />
           )}
 
-          <div className="mt-4 rounded-xl border border-white/12 bg-[#160f0c] px-4 py-3 text-xs sm:text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[#FAF5EE]/80">Banked to Royal Treasury</span>
-              <span className="font-mono-num font-bold text-[#FDE047]">
-                +{hud.runBankedEmbers} Embers
-              </span>
-            </div>
-            {hud.newlyCompletedContracts.length > 0 && (
-              <div className="mt-2 border-t border-white/10 pt-2 flex flex-col gap-1">
-                {hud.newlyCompletedContracts.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between text-xs text-[#34D399]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Award className="h-3.5 w-3.5" />
-                      Bounty: {c.title}
-                    </span>
-                    <span className="font-mono-num">+{c.rewardEmbers}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <RunProgressionSection
+            hud={hud}
+            profile={profile}
+            onPurchaseUpgrade={onPurchaseUpgrade}
+          />
 
           <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
             <button
