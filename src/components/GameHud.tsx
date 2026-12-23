@@ -37,6 +37,7 @@ import {
   HudSnapshot,
   RadarBlip,
   REALMS,
+  SteeringProfileId,
   StyleRank,
   TARGET_EMBERS,
   TARGET_FLOOR,
@@ -845,12 +846,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* LIVE DYNAMIC CONTROL STUDIO POPOVER (Solid Obsidian, zero blur stall) */}
           {studioOpen && (
-            <div className="pointer-events-auto w-[280px] sm:w-[304px] rounded-2xl border border-white/15 bg-[#0e0907] p-3.5 shadow-2xl flex flex-col gap-3">
+            <div className="pointer-events-auto max-h-[78vh] overflow-y-auto w-[290px] sm:w-[320px] rounded-2xl border border-white/15 bg-[#0e0907] p-3.5 shadow-2xl flex flex-col gap-3">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <div className="flex items-center gap-1.5">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[#FBBF24]" />
                   <span className="font-display text-xs font-bold text-[#FAF5EE]">
-                    Dynamic Control Studio
+                    Control & Steering Studio
                   </span>
                 </div>
                 <button
@@ -893,6 +894,82 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               </div>
 
+              {/* Steering Feel Preset */}
+              <div>
+                <div className="mb-1.5 text-[10px] font-medium text-[#FAF5EE]/60">
+                  Steering Feel Preset
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-[#150e0b] p-1">
+                  {(
+                    [
+                      { id: 'precision', label: 'Precision', sens: 0.9, dz: 0.1 },
+                      { id: 'balanced', label: 'Balanced', sens: 1.0, dz: 0.08 },
+                      { id: 'pro', label: 'Arcade Pro', sens: 1.2, dz: 0.05 },
+                    ] as { id: SteeringProfileId; label: string; sens: number; dz: number }[]
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        patchSettings({
+                          steeringProfile: preset.id,
+                          steeringSensitivity: preset.sens,
+                          deadzone: preset.dz,
+                        })
+                      }
+                      className={`rounded-md py-1 text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        controlSettings.steeringProfile === preset.id
+                          ? 'bg-[#0c2130] text-[#7DD3FC] border border-[#38BDF8]/50'
+                          : 'text-[#FAF5EE]/65 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Steering Sensitivity & Deadzone Sliders */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1 text-[10px] text-[#FAF5EE]/70">
+                  <span className="flex justify-between font-mono-num">
+                    <span>Sensitivity</span>
+                    <span className="text-[#FDE047]">
+                      {Math.round(controlSettings.steeringSensitivity * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={75}
+                    max={140}
+                    step={5}
+                    value={Math.round(controlSettings.steeringSensitivity * 100)}
+                    onChange={(e) =>
+                      patchSettings({ steeringSensitivity: Number(e.target.value) / 100 })
+                    }
+                    className="accent-[#FF6B1A] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-[10px] text-[#FAF5EE]/70">
+                  <span className="flex justify-between font-mono-num">
+                    <span>Deadzone</span>
+                    <span className="text-[#7DD3FC]">
+                      {Math.round(controlSettings.deadzone * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={4}
+                    max={18}
+                    step={1}
+                    value={Math.round(controlSettings.deadzone * 100)}
+                    onChange={(e) => patchSettings({ deadzone: Number(e.target.value) / 100 })}
+                    className="accent-[#38BDF8] cursor-pointer"
+                  />
+                </label>
+              </div>
+
               {/* Handedness */}
               <div>
                 <div className="mb-1.5 text-[10px] font-medium text-[#FAF5EE]/60">
@@ -924,11 +1001,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               </div>
 
-              {/* Scale & Opacity Sliders */}
+              {/* Scale, Opacity & Master Volume Sliders */}
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="flex flex-col gap-1 text-[10px] text-[#FAF5EE]/70">
                   <span className="flex justify-between font-mono-num">
-                    <span>Size</span>
+                    <span>HUD Size</span>
                     <span className="text-[#FDE047]">{Math.round(controlSettings.scale * 100)}%</span>
                   </span>
                   <input
@@ -961,13 +1038,31 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </label>
               </div>
 
-              {/* Dynamic Behavior Toggles */}
+              <label className="flex flex-col gap-1 text-[10px] text-[#FAF5EE]/70">
+                <span className="flex justify-between font-mono-num">
+                  <span>Master Audio Volume</span>
+                  <span className="text-[#34D399]">
+                    {Math.round(controlSettings.masterVolume * 100)}%
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(controlSettings.masterVolume * 100)}
+                  onChange={(e) => patchSettings({ masterVolume: Number(e.target.value) / 100 })}
+                  className="accent-[#34D399] cursor-pointer"
+                />
+              </label>
+
+              {/* Dynamic Behavior & Commercial Comfort Toggles */}
               <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
                 {[
                   {
-                    key: 'floatingStick' as const,
-                    label: 'Floating Joystick',
-                    desc: 'Snaps under thumb anywhere in corner',
+                    key: 'cameraRelativeSteering' as const,
+                    label: '360° Camera-Aligned Steer',
+                    desc: 'Auto-aligns left/right when orbiting behind tower',
                   },
                   {
                     key: 'smartAssist' as const,
@@ -978,6 +1073,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                     key: 'flickToDash' as const,
                     label: 'Flick-to-Dash',
                     desc: 'Fast stick throw triggers Solar Dash',
+                  },
+                  {
+                    key: 'floatingStick' as const,
+                    label: 'Floating Joystick',
+                    desc: 'Snaps under thumb anywhere in corner',
+                  },
+                  {
+                    key: 'autoPauseOnBlur' as const,
+                    label: 'Auto-Pause on Tab Switch',
+                    desc: 'Pauses climb automatically if window loses focus',
+                  },
+                  {
+                    key: 'hapticsEnabled' as const,
+                    label: 'Touch Haptics',
+                    desc: 'Subtle vibration cues on stick & dash zones',
                   },
                   {
                     key: 'reducedShake' as const,
@@ -1123,6 +1233,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               handedness={controlSettings.handedness}
               floating={controlSettings.floatingStick}
               flickToDash={controlSettings.flickToDash}
+              deadzone={controlSettings.deadzone}
+              steeringProfile={controlSettings.steeringProfile}
+              hapticsEnabled={controlSettings.hapticsEnabled}
             />
           </div>
 

@@ -41,6 +41,12 @@ export function loadControlSettings(): ControlSettings {
       parsed.handedness === 'left' || parsed.handedness === 'right'
         ? parsed.handedness
         : DEFAULT_CONTROL_SETTINGS.handedness;
+    const steeringProfile =
+      parsed.steeringProfile === 'precision' ||
+      parsed.steeringProfile === 'balanced' ||
+      parsed.steeringProfile === 'pro'
+        ? parsed.steeringProfile
+        : DEFAULT_CONTROL_SETTINGS.steeringProfile;
     return {
       layout,
       handedness,
@@ -68,6 +74,31 @@ export function loadControlSettings(): ControlSettings {
         typeof parsed.reducedShake === 'boolean'
           ? parsed.reducedShake
           : prefersReducedMotion,
+      steeringProfile,
+      steeringSensitivity:
+        typeof parsed.steeringSensitivity === 'number'
+          ? Math.max(0.75, Math.min(1.4, parsed.steeringSensitivity))
+          : DEFAULT_CONTROL_SETTINGS.steeringSensitivity,
+      deadzone:
+        typeof parsed.deadzone === 'number'
+          ? Math.max(0.04, Math.min(0.18, parsed.deadzone))
+          : DEFAULT_CONTROL_SETTINGS.deadzone,
+      cameraRelativeSteering:
+        typeof parsed.cameraRelativeSteering === 'boolean'
+          ? parsed.cameraRelativeSteering
+          : DEFAULT_CONTROL_SETTINGS.cameraRelativeSteering,
+      autoPauseOnBlur:
+        typeof parsed.autoPauseOnBlur === 'boolean'
+          ? parsed.autoPauseOnBlur
+          : DEFAULT_CONTROL_SETTINGS.autoPauseOnBlur,
+      hapticsEnabled:
+        typeof parsed.hapticsEnabled === 'boolean'
+          ? parsed.hapticsEnabled
+          : DEFAULT_CONTROL_SETTINGS.hapticsEnabled,
+      masterVolume:
+        typeof parsed.masterVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.masterVolume))
+          : DEFAULT_CONTROL_SETTINGS.masterVolume,
     };
   } catch {
     return { ...DEFAULT_CONTROL_SETTINGS, reducedShake: prefersReducedMotion };

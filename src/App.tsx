@@ -155,6 +155,7 @@ export default function App() {
     setControlSettings(initialControls);
 
     const sound = new SoundEngine();
+    sound.setMasterVolume(initialControls.masterVolume);
     soundRef.current = sound;
     setMuted(sound.isMuted());
     setMusicEnabled(sound.isMusicEnabled());
@@ -170,6 +171,11 @@ export default function App() {
       );
       engine.setSmartAssist(initialControls.smartAssist);
       engine.setReducedShake(initialControls.reducedShake);
+      engine.setSteeringOptions({
+        sensitivity: initialControls.steeringSensitivity,
+        deadzone: initialControls.deadzone,
+        cameraRelative: initialControls.cameraRelativeSteering,
+      });
       engineRef.current = engine;
       engine.start();
     } catch (err) {
@@ -196,6 +202,25 @@ export default function App() {
       soundRef.current = null;
     };
   }, []);
+
+  // Commercial Safeguard: Auto-Pause active climb on tab switch / window blur
+  useEffect(() => {
+    if (!controlSettings.autoPauseOnBlur) return;
+    const onVisibility = () => {
+      if (document.hidden) {
+        engineRef.current?.pauseIfPlaying();
+      }
+    };
+    const onBlur = () => {
+      engineRef.current?.pauseIfPlaying();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [controlSettings.autoPauseOnBlur]);
 
   const handleToggleMute = useCallback(() => {
     if (!soundRef.current) return;
@@ -278,6 +303,12 @@ export default function App() {
     saveControlSettings(next);
     engineRef.current?.setSmartAssist(next.smartAssist);
     engineRef.current?.setReducedShake(next.reducedShake);
+    engineRef.current?.setSteeringOptions({
+      sensitivity: next.steeringSensitivity,
+      deadzone: next.deadzone,
+      cameraRelative: next.cameraRelativeSteering,
+    });
+    soundRef.current?.setMasterVolume(next.masterVolume);
   }, []);
 
   const handleTriggerDash = useCallback(() => {

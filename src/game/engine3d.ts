@@ -360,6 +360,11 @@ export class AmberAscent3DEngine {
   private parryCooldown = 0;
   private smartAssist = true;
   private reducedShake = false;
+  private steeringSensitivity = 1.0;
+  private stickDeadzone = 0.08;
+  private cameraRelativeSteering = true;
+  private tetherAgilityTimer = 0;
+  private airBrakeSparkCooldown = 0;
   private goldenTitheCount = 0;
   private activeDirective: ActiveDirective | null = null;
   private directivesCompleted = 0;
@@ -856,6 +861,56 @@ export class AmberAscent3DEngine {
     this.reducedShake = enabled;
   }
 
+  public setSteeringOptions(opts: {
+    sensitivity: number;
+    deadzone: number;
+    cameraRelative: boolean;
+  }): void {
+    this.steeringSensitivity = clamp(opts.sensitivity, 0.75, 1.4);
+    this.stickDeadzone = clamp(opts.deadzone, 0.04, 0.18);
+    this.cameraRelativeSteering = opts.cameraRelative;
+  }
+
+  public pauseIfPlaying(): void {
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.clearInputs();
+      this.emitHud(true);
+    }
+  }
+
+  private getCameraSteerFlip(): number {
+    if (!this.cameraRelativeSteering) return 1;
+    // Align horizontal steering with screen perspective when orbiting behind the spire
+    return Math.cos(this.orbitAzimuth) < -0.18 ? -1 : 1;
+  }
+
+  private getSteerAxis(): number {
+    let raw = 0;
+    if (Math.abs(this.input.analogX) > 0.02) {
+      raw = this.input.analogX;
+    } else if (Math.abs(this.gpAxisX) > this.stickDeadzone) {
+      const mag = (Math.abs(this.gpAxisX) - this.stickDeadzone) / Math.max(0.1, 1 - this.stickDeadzone);
+      raw = Math.sign(this.gpAxisX) * Math.pow(clamp(mag, 0, 1), 1.18);
+    } else if (this.input.left && !this.input.right) {
+      raw = -1;
+    } else if (this.input.right && !this.input.left) {
+      raw = 1;
+    }
+    if (Math.abs(raw) <= 0.01) return 0;
+    const scaled = clamp(raw * this.steeringSensitivity, -1, 1);
+    return scaled * this.getCameraSteerFlip();
+  }
+
+  private getEffectiveMoveSpeed(): number {
+    const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
+    const speedUpgrade = 1 + thrusterLvl * 0.04; // Up to +20% top lateral speed
+    const classMult = this.heroClass === 'strider' ? 1.1 : 1.0;
+    const tetherMult = this.tetherAgilityTimer > 0 ? 1.14 : 1.0;
+    const chronoMult = this.chronoTimer > 0 ? 1.08 : 1.0;
+    return MOVE_SPEED * speedUpgrade * classMult * tetherMult * chronoMult;
+  }
+
   private getForgeMasteryLevel(): number {
     return getTotalForgeLevel(this.profile.upgrades);
   }
@@ -1321,12 +1376,14 @@ export class AmberAscent3DEngine {
       this.dashBoostMult = synergy.dashBoostMult;
     }
 
-    // True 360° directional dash + Solar-Snap Homing Lock-On Strike
+    // True 360° directional dash + Camera-Relative Alignment + Solar-Snap Homing Lock-On Strike
+    const camFlip = this.getCameraSteerFlip();
     const stickMag = Math.hypot(this.analogStick.x, this.analogStick.y);
-    let rawDirX: number = this.input.left ? -1 : this.input.right ? 1 : this.facing;
+    let rawDirX: number =
+      this.input.left ? -camFlip : this.input.right ? camFlip : this.facing;
     let rawDirY: number = this.input.jumpHeld ? 0.42 : 0.2;
     if (stickMag > 0.22) {
-      rawDirX = this.analogStick.x / stickMag;
+      rawDirX = (this.analogStick.x * camFlip) / stickMag;
       rawDirY = clamp(this.analogStick.y / stickMag, -0.35, 0.88);
     }
 
@@ -2034,6 +2091,8 @@ export class AmberAscent3DEngine {
     this.chronoCooldown = 0;
     this.tetherTimer = 0;
     this.tetherCooldown = 0;
+    this.tetherAgilityTimer = 0;
+    this.airBrakeSparkCooldown = 0;
     this.tetherKind = 'none';
     this.tetherEnemyId = null;
     this.tetherPreviewKind = 'none';
@@ -2612,10 +2671,10 @@ export class AmberAscent3DEngine {
     }
 
     if (this.phase === 'playing') {
-      // Left Stick X + D-Pad Left/Right
+      // Left Stick X + D-Pad Left/Right (uses calibrated Control Studio deadzone)
       const rawLx = gp.axes[0] ?? 0;
       const dpadX = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
-      this.gpAxisX = dpadX !== 0 ? dpadX : Math.abs(rawLx) > 0.16 ? rawLx : 0;
+      this.gpAxisX = dpadX !== 0 ? dpadX : Math.abs(rawLx) > this.stickDeadzone ? rawLx : 0;
 
       // Right Stick -> Smooth 360° Camera Orbit
       const rx = gp.axes[2] ?? 0;
@@ -2924,11 +2983,26 @@ export class AmberAscent3DEngine {
           this.spawnPopup(this.px, this.py + 1.0, 'TETHER VAULT!', '#22D3EE', undefined, 1.0);
           this.sound.playLedgeVault();
         }
+        const tetherLvl = this.profile.upgrades.tether ?? 0;
+        this.tetherAgilityTimer = 0.75 + tetherLvl * 0.25;
         this.tetherKind = 'none';
         this.tetherEnemyId = null;
       }
     } else if (this.dashTimer > 0) {
       this.dashTimer -= dt;
+      // Live Mid-Dash Curve Steering (scaled by Solar Thrusters & Steering Sensitivity!)
+      const thrusterLvl = this.profile.upgrades.thrusters ?? 0;
+      const curveInput = this.getSteerAxis();
+      if (Math.abs(curveInput) > 0.08) {
+        const curveStrength = (1.6 + thrusterLvl * 0.45) * dt;
+        const nextX = this.dashDirX + curveInput * curveStrength;
+        const len = Math.max(0.01, Math.hypot(nextX, this.dashDirY));
+        this.dashDirX = nextX / len;
+        this.dashDirY = clamp(this.dashDirY / len, -0.35, 0.92);
+        if (Math.abs(this.dashDirX) > 0.15) {
+          this.facing = this.dashDirX >= 0 ? 1 : -1;
+        }
+      }
       const dashSpeed = 24.5 * this.dashBoostMult;
       this.vx = this.dashDirX * dashSpeed;
       this.vy = this.dashDirY * dashSpeed;
@@ -2948,14 +3022,25 @@ export class AmberAscent3DEngine {
         -2
       );
       if (this.dashTimer <= 0) {
-        this.vx *= 0.45;
-        this.vy = Math.max(this.vy, 5.2);
+        this.vx *= 0.48;
+        this.vy = Math.max(this.vy, 5.4);
         this.targetFov = 48;
       }
     } else if (this.slamActive) {
-      // High-velocity Meteor Ground Slam descent
+      // High-velocity Steerable Meteor Ground Slam descent (scaled by Obsidian Bastion & Glide Pinions)
+      const aegisLvl = this.profile.upgrades.aegis ?? 0;
+      const wingsLvl = this.profile.upgrades.wings ?? 0;
+      const slamSteerAxis = this.getSteerAxis();
+      const slamSteerCap =
+        (2.8 + aegisLvl * 0.9 + wingsLvl * 0.45) * (this.heroClass === 'vanguard' ? 1.2 : 1.0);
       this.vy = -27.5;
-      this.vx *= Math.pow(0.05, dt);
+      if (Math.abs(slamSteerAxis) > 0.05) {
+        const targetSlamVx = slamSteerAxis * slamSteerCap;
+        this.vx = THREE.MathUtils.damp(this.vx, targetSlamVx, 11, pDt);
+        this.facing = slamSteerAxis > 0 ? 1 : -1;
+      } else {
+        this.vx *= Math.pow(0.08, dt);
+      }
       this.px = clamp(this.px + this.vx * pDt, -PLAY_LIMIT_X, PLAY_LIMIT_X);
       this.py += this.vy * pDt;
       this.onGround = false;
@@ -2972,7 +3057,15 @@ export class AmberAscent3DEngine {
         -2
       );
     } else {
-      // Agile platforming with smooth analog stick, gamepad OR crisp keyboard/touch steering
+      if (this.tetherAgilityTimer > 0) {
+        this.tetherAgilityTimer = Math.max(0, this.tetherAgilityTimer - dt);
+      }
+      if (this.airBrakeSparkCooldown > 0) {
+        this.airBrakeSparkCooldown = Math.max(0, this.airBrakeSparkCooldown - dt);
+      }
+
+      // Commercial-grade steering with Counter-Steer Air-Brake, Apex Hang-Time Control,
+      // Forge Mobility Upgrades, Camera-Relative Alignment, and Analog Precision Curve
       const wingsLvl = this.profile.upgrades.wings ?? 0;
       const canGlide =
         !this.onGround &&
@@ -2988,30 +3081,64 @@ export class AmberAscent3DEngine {
         }
       }
 
-      const striderAirMult = this.heroClass === 'strider' && !this.onGround ? 1.18 : 1.0;
-      const glideAirBoost = this.gliding
-        ? 1.4 + wingsLvl * 0.18 + (this.hasRelic('aether_pinions') ? 0.45 : 0)
-        : 1.0;
-      const accel = (this.onGround ? GROUND_ACCEL : AIR_ACCEL) * striderAirMult * glideAirBoost;
-      let moveAxis = 0;
-      if (Math.abs(this.input.analogX) > 0.05) {
-        moveAxis = this.input.analogX;
-      } else if (Math.abs(this.gpAxisX) > 0.08) {
-        moveAxis = this.gpAxisX;
-      } else if (this.input.left && !this.input.right) {
-        moveAxis = -1;
-      } else if (this.input.right && !this.input.left) {
-        moveAxis = 1;
-      }
+      const moveAxis = this.getSteerAxis();
+      const effectiveSpeed = this.getEffectiveMoveSpeed();
+      const nearApex = !this.onGround && !this.gliding && Math.abs(this.vy) < 3.8;
+      const isCounterSteering =
+        Math.abs(moveAxis) > 0.12 &&
+        Math.abs(this.vx) > 2.2 &&
+        Math.sign(moveAxis) !== Math.sign(this.vx);
 
-      if (Math.abs(moveAxis) > 0.05) {
-        const targetVx = moveAxis * MOVE_SPEED;
+      const wingsAirMult = 1 + wingsLvl * 0.1; // +10% air-turn & counter-steer per Glide Pinions level
+      const striderAirMult = this.heroClass === 'strider' && !this.onGround ? 1.24 : 1.0;
+      const glideAirBoost = this.gliding
+        ? 1.45 + wingsLvl * 0.18 + (this.hasRelic('aether_pinions') ? 0.45 : 0)
+        : 1.0;
+      const apexSteerBoost = nearApex ? (this.heroClass === 'arcanist' ? 1.38 : 1.26) : 1.0;
+      const counterSteerBoost = isCounterSteering
+        ? this.heroClass === 'vanguard'
+          ? 2.05
+          : 1.85
+        : 1.0;
+      const chronoSteerBoost = this.chronoTimer > 0 ? 1.35 : 1.0;
+      const tetherSteerBoost = this.tetherAgilityTimer > 0 ? 1.25 : 1.0;
+
+      const accel =
+        (this.onGround ? GROUND_ACCEL : AIR_ACCEL * wingsAirMult) *
+        striderAirMult *
+        glideAirBoost *
+        apexSteerBoost *
+        counterSteerBoost *
+        chronoSteerBoost *
+        tetherSteerBoost;
+
+      if (Math.abs(moveAxis) > 0.02) {
+        const targetVx = moveAxis * effectiveSpeed;
         const deltaVx = targetVx - this.vx;
         const step = Math.sign(deltaVx) * Math.min(Math.abs(deltaVx), accel * pDt);
         this.vx += step;
         this.facing = moveAxis > 0 ? 1 : -1;
+
+        // Crisp air-brake visual spark burst when hard counter-steering mid-air
+        if (isCounterSteering && !this.onGround && this.airBrakeSparkCooldown <= 0) {
+          this.airBrakeSparkCooldown = 0.24;
+          this.burstParticles(
+            this.px - this.facing * 0.28,
+            this.py + 0.45,
+            5,
+            this.gliding ? 0x38bdf8 : 0xfde047,
+            1.4,
+            4.2,
+            -4
+          );
+        }
       } else {
-        const drag = this.onGround ? GROUND_FRICTION : AIR_DRAG;
+        // Snappy air-brake deceleration during Chrono Slow or Glide for surgical landings
+        const airBrakeMult =
+          (this.gliding ? 1.55 : 1.0) *
+          (this.chronoTimer > 0 ? 1.75 : 1.0) *
+          (1 + wingsLvl * 0.08);
+        const drag = this.onGround ? GROUND_FRICTION * 1.1 : AIR_DRAG * airBrakeMult;
         if (Math.abs(this.vx) <= drag * pDt) this.vx = 0;
         else this.vx -= Math.sign(this.vx) * drag * pDt;
       }
@@ -3068,9 +3195,10 @@ export class AmberAscent3DEngine {
           this.sound.playJump();
           this.burstParticles(this.px, this.py, 7, this.realm.particleColorA, 1.5, 4.5, -8);
         } else if (this.wallSliding) {
-          // Explosive Wall-Kick off the 3D spire wall!
+          // Explosive Steerable Wall-Kick off the 3D spire wall!
           this.director.recordAbilityUse('wall_kick', this.time);
-          this.vx = -this.wallSide * 10.6;
+          const kickSteer = -this.wallSide * (this.heroClass === 'strider' ? 11.4 : 10.6);
+          this.vx = kickSteer + moveAxis * 1.4;
           this.vy = BASE_JUMP_VEL * 0.96 * jumpBoost;
           this.facing = (-this.wallSide) as 1 | -1;
           this.wallSliding = false;
@@ -3100,9 +3228,12 @@ export class AmberAscent3DEngine {
             -6
           );
         } else if (this.jumpsUsed < maxJumps) {
-          // Crisp Built-in Double Jump (and Triple/Quad with relics!)
+          // Crisp Built-in Double Jump (instant directional snap when steering opposite to drift!)
           this.director.markAirJump(this.time);
           this.vy = DOUBLE_JUMP_VEL * jumpBoost;
+          if (Math.abs(moveAxis) > 0.25 && Math.sign(moveAxis) !== Math.sign(this.vx)) {
+            this.vx = moveAxis * effectiveSpeed * 0.68;
+          }
           this.jumpsUsed += 1;
           this.jumpBufferTimer = 0;
           this.scaleX = 0.72;
@@ -3117,14 +3248,21 @@ export class AmberAscent3DEngine {
         this.vy *= 0.56;
       }
 
-      // Apply Zone Physics Mutators: Low-Gravity Core (72% grav), Thermal Updrafts (88%), Curved Polarity
+      // Apply Zone Physics Mutators + Apex Hang-Time micro-gravity easing for pinpoint landings
       let gravMult = this.activeEvent === 'updraft' ? 0.84 : 1.0;
       if (activeMutator === 'low_gravity') gravMult *= 0.72;
       else if (activeMutator === 'thermal_updrafts') gravMult *= 0.88;
+      if (nearApex) {
+        gravMult *= this.heroClass === 'arcanist' ? 0.58 : 0.68;
+      }
 
       if (activeMutator === 'curved_polarity' && !this.onGround) {
         const polarityForce = Math.sin(this.time * 0.9) * 4.4;
-        this.vx = clamp(this.vx + polarityForce * pDt, -MOVE_SPEED * 1.28, MOVE_SPEED * 1.28);
+        this.vx = clamp(
+          this.vx + polarityForce * pDt,
+          -effectiveSpeed * 1.28,
+          effectiveSpeed * 1.28
+        );
       }
 
       const effGrav = GRAVITY * gravMult;
@@ -4774,11 +4912,12 @@ export class AmberAscent3DEngine {
     rig.root.visible = visible;
 
     rig.bodyGroup.scale.set(this.scaleX, this.scaleY, this.scaleX);
-    // Expressive subtle bank tilt into horizontal velocity
-    const targetRotZ = -this.vx * 0.025;
-    const targetRotY = this.facing * 0.24;
-    rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rig.bodyGroup.rotation.z, targetRotZ, 12, dt);
-    rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, targetRotY, 12, dt);
+    // Expressive agile bank tilt into horizontal velocity & active glide/dash steering
+    const bankMult = this.gliding ? 0.036 : this.dashTimer > 0 ? 0.022 : 0.028;
+    const targetRotZ = clamp(-this.vx * bankMult, -0.42, 0.42);
+    const targetRotY = this.facing * 0.26;
+    rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rig.bodyGroup.rotation.z, targetRotZ, 14, dt);
+    rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, targetRotY, 13, dt);
 
     // Flickering flame plumes
     const f1 = 1 + Math.sin(this.time * 22) * 0.14;
@@ -4861,24 +5000,32 @@ export class AmberAscent3DEngine {
     this.keyLight.target.position.set(0, this.cameraY, 0);
     this.keyLight.target.updateMatrixWorld();
 
-    // Update Diegetic 3D Landing Projection Ring below Hero
+    // Update Diegetic Velocity-Predictive 3D Landing Projection Ring below Hero
     if (this.phase === 'playing' && !this.onGround) {
       let dropPlat: PlatformEntity | null = null;
       let minDrop = 14;
+      let predictedLandX = this.px;
       for (const pl of this.platforms) {
         if (pl.kind === 'crumble' && pl.crumbleState === 'gone') continue;
         if (pl.y > this.py + 0.08) continue;
-        if (Math.abs(this.px - pl.x) <= pl.w / 2 + 0.34) {
-          const drop = this.py - pl.y;
-          if (drop < minDrop) {
-            minDrop = drop;
-            dropPlat = pl;
-          }
+        const drop = this.py - pl.y;
+        if (drop >= minDrop) continue;
+        // Project hero lateral velocity slightly forward to preview true steering touchdown
+        const estFallTime = clamp(drop / Math.max(6, Math.abs(this.vy) + 7.5), 0, 0.26);
+        const projX = clamp(this.px + this.vx * estFallTime, -PLAY_LIMIT_X, PLAY_LIMIT_X);
+        const hitsDirect = Math.abs(this.px - pl.x) <= pl.w / 2 + 0.34;
+        const hitsProjected = Math.abs(projX - pl.x) <= pl.w / 2 + 0.34;
+        if (hitsProjected || hitsDirect) {
+          minDrop = drop;
+          dropPlat = pl;
+          predictedLandX = hitsProjected
+            ? clamp(projX, pl.x - pl.w / 2 + 0.12, pl.x + pl.w / 2 - 0.12)
+            : this.px;
         }
       }
       if (dropPlat) {
         this.landingGuide.group.visible = true;
-        this.landingGuide.group.position.set(this.px, dropPlat.y, 0);
+        this.landingGuide.group.position.set(predictedLandX, dropPlat.y, 0);
         const proximity = clamp(1 - minDrop / 10, 0.25, 1);
         const guideScale = 0.55 + proximity * 0.65;
         this.landingGuide.group.scale.set(guideScale, 1, guideScale);

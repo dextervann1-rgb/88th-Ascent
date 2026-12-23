@@ -105,20 +105,20 @@ const FEATURE_HIGHLIGHTS = [
   {
     icon: Compass,
     accent: '#38BDF8',
-    title: 'Dynamic Control Studio, Radial Arc & Gamepad',
-    body: 'Switch live between Ergonomic Radial Arc, Tactical Dock, and Zen layouts, mirror left/right handedness, resize/fade HUD, enable Floating Stick, Flick-to-Dash, or plug in any Gamepad.',
+    title: 'Precision Steering, 360° Alignment & Control Studio',
+    body: 'Tune Precision, Balanced, or Arcade Pro curves, sensitivity, deadzone, master volume, 360° camera-aligned steering, Simple / Pro Arc / Dock / Zen layouts, Auto-Pause, and full Gamepad support.',
   },
   {
     icon: Swords,
     accent: '#FF6B1A',
-    title: 'Kinetic Tether, Solar Glide & Grounded Parry',
-    body: 'Zip-strike enemies or vault onto ledges with Kinetic Tether (G / R-Click), hold Jump midair to fan open 3D Solar Glide Wings, and trigger grounded Solar Parry (S) to deflect fire.',
+    title: 'Curve Dash, Steerable Slam & Apex Air-Control',
+    body: 'Bend Solar Dashes mid-flight, steer Meteor Slams onto moving bosses, snap-turn with mid-air counter-steer braking, zip-strike with Kinetic Tether, and glide with velocity-predictive landing rings.',
   },
   {
     icon: Sparkles,
     accent: '#FDE047',
     title: '3 Sovereign Classes & Style Rank (D → 88X)',
-    body: 'Play Solar Vanguard, Zephyr Strider, or Chrono Arcanist—chain Ember arcs, Parries, Tether Strikes, and Kinetic Synergies up to 88X (2.5x score) for Speed, Style, Flow & Combat grades.',
+    body: 'Play Solar Vanguard, Zephyr Strider, or Chrono Arcanist—each with distinct steering physics—chaining Ember arcs, Parries, Tether Strikes, and Kinetic Synergies up to 88X (2.5x score).',
   },
   {
     icon: Skull,
@@ -129,14 +129,14 @@ const FEATURE_HIGHLIGHTS = [
   {
     icon: Calendar,
     accent: '#A855F7',
-    title: 'Daily Spire Seed & Unlocked Zone Waystones',
-    body: 'Compete on today’s deterministic Daily Spire seed (+25% Embers), or warp directly to any unlocked 11-floor Campaign Zone Waystone with a starter Relic draft.',
+    title: 'Sovereign Rank 1–88, Daily Streak & Rotating Quests',
+    body: 'Earn Sovereign XP every run, claim escalating Daily Ascent Tributes, clear 3 rotating Daily Quests, shatter your 3D Personal Best Beacon Ring mid-climb, and compete on today’s Daily Spire seed.',
   },
   {
     icon: Globe,
     accent: '#10B981',
-    title: '5 Switchable 3D Realms, 12 Relics & 7 Forge Tiers',
-    body: 'Switch worlds live across 5 PBR realms, draft 12 mythic relics including Arcane Tether Core & Aether Pinions, and forge 7 permanent upgrades including Grapple Coil & Glide Pinions.',
+    title: '5 Realms, 12 Relics & 50 Kingdom Forge Levels',
+    body: 'Switch worlds live across 5 PBR realms, draft 12 mythic relics, and forge 10 permanent upgrades (50 levels, 10 Lv-5 Capstones, 5 Mastery Tiers, free Respec) that directly supercharge steering and power.',
   },
 ];
 

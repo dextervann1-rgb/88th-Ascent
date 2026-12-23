@@ -635,39 +635,39 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
     category: 'combat',
     accentHex: '#F97316',
     name: 'Obsidian Bastion',
-    description: 'Expands Meteor Slam shockwave radius and empowers aerial stomp & slam boss strikes.',
+    description: 'Expands Meteor Slam shockwave radius, adds lateral dive steering mid-slam, and boosts boss damage.',
     maxLevel: 5,
     baseCost: 24,
     costStep: 28,
-    effectPerLevel: '+12% Slam Radius · +Dmg',
+    effectPerLevel: '+12% Slam · +14% Dive Steer',
     capstoneName: 'Shatter Quake',
     capstoneSummary: 'Meteor Slam sends dual shockwaves & +1 bonus boss damage on every impact.',
-    formatStat: (lvl) => `+${lvl * 12}% Radius${lvl >= 3 ? ' · +1 Boss Dmg' : ''}`,
+    formatStat: (lvl) => `+${lvl * 12}% Area · +${lvl * 14}% Steer`,
   },
   {
     id: 'thrusters',
     category: 'mobility',
     accentHex: '#FDE047',
     name: 'Solar Thrusters',
-    description: 'Shortens Solar Dash cooldown and boosts 360° dash burst speed & reach.',
+    description: 'Boosts lateral run/air top speed, unlocks curved mid-dash steering, and cuts Solar Dash cooldown.',
     maxLevel: 5,
     baseCost: 18,
     costStep: 24,
-    effectPerLevel: '-10% CD · +8% Speed',
+    effectPerLevel: '+4% Speed · Curve Dash · -10% CD',
     capstoneName: 'Twin Ignition',
     capstoneSummary: 'Crushing any enemy or parrying a shot instantly refunds 50% Dash cooldown.',
-    formatStat: (lvl) => `-${lvl * 10}% CD · +${lvl * 8}% Speed`,
+    formatStat: (lvl) => `+${lvl * 4}% Speed · -${lvl * 10}% CD`,
   },
   {
     id: 'tether',
     category: 'mobility',
     accentHex: '#22D3EE',
     name: 'Kinetic Grapple Coil',
-    description: 'Extends Kinetic Tether latch reach and accelerates grapple recharge speed.',
+    description: 'Extends Kinetic Tether latch reach, accelerates recharge, and grants agile post-vault air control.',
     maxLevel: 5,
     baseCost: 20,
     costStep: 26,
-    effectPerLevel: '+1.6m Reach · -10% CD',
+    effectPerLevel: '+1.6m Reach · +Air Surge · -10% CD',
     capstoneName: 'Apex Reel',
     capstoneSummary: 'Tether enemy Zip-Strikes deal +1 bonus damage and grant +20% Fury.',
     formatStat: (lvl) => `+${(lvl * 1.6).toFixed(1)}m · -${lvl * 10}% CD`,
@@ -677,25 +677,25 @@ export const META_UPGRADES: MetaUpgradeDef[] = [
     category: 'mobility',
     accentHex: '#38BDF8',
     name: 'Solar Glide Pinions',
-    description: 'Enhances hold-to-glide lift, aerial steering precision, and Grounded Parry speed.',
+    description: 'Boosts air-turn agility, counter-steer air-brake, apex hang control, glide lift, and Parry speed.',
     maxLevel: 5,
     baseCost: 18,
     costStep: 24,
-    effectPerLevel: '+16% Glide · -10% Parry CD',
+    effectPerLevel: '+10% Air-Steer · +16% Glide',
     capstoneName: 'Seraphim Guard',
     capstoneSummary: 'Grounded Solar Parry dome expands +45% and grants brief Aegis on reflect.',
-    formatStat: (lvl) => `+${lvl * 16}% Glide · -${lvl * 10}% Parry`,
+    formatStat: (lvl) => `+${lvl * 10}% Turn · +${lvl * 16}% Glide`,
   },
   {
     id: 'chrono',
     category: 'mobility',
     accentHex: '#60A5FA',
     name: 'Hourglass Spire',
-    description: 'Extends Chrono Slow time dilation duration and accelerates its recharge.',
+    description: 'Extends Chrono Slow duration, cuts recharge, and grants surgical hyper-steering during dilation.',
     maxLevel: 5,
     baseCost: 22,
     costStep: 28,
-    effectPerLevel: '+0.45s Dur · -9% CD',
+    effectPerLevel: '+0.45s · +Hyper-Steer · -9% CD',
     capstoneName: 'Timeless Flow',
     capstoneSummary: 'Activating Chrono Slow resets all air jumps & boosts Style gain +35%.',
     formatStat: (lvl) => `+${(lvl * 0.45).toFixed(2)}s · -${lvl * 9}% CD`,
@@ -851,6 +851,7 @@ export const CONTRACTS: ContractDef[] = [
 ];
 
 export type ControlLayoutMode = 'simple' | 'radial' | 'dock' | 'zen';
+export type SteeringProfileId = 'precision' | 'balanced' | 'pro';
 
 export interface ControlSettings {
   layout: ControlLayoutMode;
@@ -861,6 +862,13 @@ export interface ControlSettings {
   smartAssist: boolean; // Auto-ledge vault forgiveness + smart tether/dash aim assist
   flickToDash: boolean; // Quick flick past stick rim triggers Solar Dash
   reducedShake: boolean; // Motion comfort: softens camera shake intensity
+  steeringProfile: SteeringProfileId;
+  steeringSensitivity: number; // 0.75 .. 1.40
+  deadzone: number; // 0.04 .. 0.18
+  cameraRelativeSteering: boolean; // Aligns left/right steering automatically when orbiting behind tower
+  autoPauseOnBlur: boolean; // Commercial safeguard: auto-pauses active runs on tab/window switch
+  hapticsEnabled: boolean; // Tactile micro-vibrations on touch devices
+  masterVolume: number; // 0.0 .. 1.0 smooth audio mix
 }
 
 export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
@@ -872,6 +880,13 @@ export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
   smartAssist: true,
   flickToDash: true,
   reducedShake: false,
+  steeringProfile: 'balanced',
+  steeringSensitivity: 1.0,
+  deadzone: 0.08,
+  cameraRelativeSteering: true,
+  autoPauseOnBlur: true,
+  hapticsEnabled: true,
+  masterVolume: 0.85,
 };
 
 export type DirectiveMetric =

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Compass, Gamepad2 } from 'lucide-react';
+import { SteeringProfileId } from '../game/types';
 
 interface VirtualJoystickProps {
   onMoveVector: (x: number, y: number) => void;
@@ -9,11 +10,15 @@ interface VirtualJoystickProps {
   handedness?: 'right' | 'left';
   floating?: boolean;
   flickToDash?: boolean;
+  deadzone?: number;
+  steeringProfile?: SteeringProfileId;
+  hapticsEnabled?: boolean;
 }
 
 type StickMode = 'move' | 'orbit';
 
-function triggerMicroHaptic(ms = 6): void {
+function triggerMicroHaptic(ms = 6, enabled = true): void {
+  if (!enabled) return;
   try {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate(ms);
@@ -24,15 +29,19 @@ function triggerMicroHaptic(ms = 6): void {
 }
 
 /**
- * Calibrated non-linear arcade curve:
- * Smooth inner deadzone (0.08) + progressive precision curve for effortless ledge micro-steps
- * and crisp full-speed outer throw.
+ * Calibrated non-linear arcade steering curve:
+ * Uses Control Studio deadzone + steering profile exponent (Precision / Balanced / Pro).
  */
-function applyResponseCurve(val: number): number {
+function applyResponseCurve(
+  val: number,
+  deadzone: number,
+  profile: SteeringProfileId
+): number {
   const abs = Math.abs(val);
-  if (abs <= 0.08) return 0;
-  const norm = (abs - 0.08) / 0.92;
-  return Math.sign(val) * Math.pow(Math.min(1, norm), 1.24);
+  if (abs <= deadzone) return 0;
+  const norm = (abs - deadzone) / Math.max(0.1, 1 - deadzone);
+  const exp = profile === 'precision' ? 1.48 : profile === 'pro' ? 0.94 : 1.22;
+  return Math.sign(val) * Math.pow(Math.min(1, norm), exp);
 }
 
 export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
@@ -43,6 +52,9 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
   handedness = 'right',
   floating = false,
   flickToDash = true,
+  deadzone = 0.08,
+  steeringProfile = 'balanced',
+  hapticsEnabled = true,
 }) => {
   const [mode, setMode] = useState<StickMode>('move');
   const [knob, setKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -119,8 +131,8 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
       const rawNormX = kx / maxRadius;
       const rawNormY = -ky / maxRadius; // Up is +1, Down is -1
 
-      const curvedX = applyResponseCurve(rawNormX);
-      const curvedY = applyResponseCurve(rawNormY);
+      const curvedX = applyResponseCurve(rawNormX, deadzone, steeringProfile);
+      const curvedY = applyResponseCurve(rawNormY, deadzone, steeringProfile);
 
       knobNormRef.current = { x: curvedX, y: -curvedY };
       setKnob({ x: kx, y: ky });
@@ -129,7 +141,7 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
         onMoveVector(curvedX, rawNormY);
         const zone = rawNormY > 0.72 ? 'jump' : rawNormY < -0.76 ? 'slam' : 'neutral';
         if (zone !== 'neutral' && lastZoneRef.current !== zone) {
-          triggerMicroHaptic(8);
+          triggerMicroHaptic(8, hapticsEnabled);
         }
         lastZoneRef.current = zone;
 
@@ -144,13 +156,13 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
         ) {
           flickArmedRef.current = false;
           onQuickDash();
-          triggerMicroHaptic(10);
+          triggerMicroHaptic(10, hapticsEnabled);
           setFlickFlash(true);
           window.setTimeout(() => setFlickFlash(false), 190);
         }
       }
     },
-    [flickToDash, mode, onMoveVector, onQuickDash]
+    [deadzone, flickToDash, hapticsEnabled, mode, onMoveVector, onQuickDash, steeringProfile]
   );
 
   const startStickDrag = (e: React.PointerEvent<HTMLDivElement>, snapToTouch: boolean) => {
@@ -158,7 +170,7 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
     e.currentTarget.setPointerCapture(e.pointerId);
     pointerIdRef.current = e.pointerId;
     setDragging(true);
-    triggerMicroHaptic(5);
+    triggerMicroHaptic(5, hapticsEnabled);
 
     const now = performance.now();
     dragStartTimeRef.current = now;
@@ -219,7 +231,7 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
     lastZoneRef.current = 'neutral';
     setKnob({ x: 0, y: 0 });
     onMoveVector(0, 0);
-    triggerMicroHaptic(5);
+    triggerMicroHaptic(5, hapticsEnabled);
   };
 
   const vectorMag = Math.hypot(knob.x, knob.y);
